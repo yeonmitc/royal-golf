@@ -2062,10 +2062,13 @@ export default function SchedulerPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 }}>
             <div className="page-title">Scheduler</div>
+            {!isAdmin && (
+              <span className="text-sm" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+                Shop 환율 · 1 PHP = {shopRates.krw ? Number(shopRates.krw).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'} KRW · 1 USD = {shopRates.usd ? Number(shopRates.usd).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'} PHP
+              </span>
+            )}
           </div>
-          <div className="page-subtitle">
-            {isAdmin ? 'Admin: drag & drop' : `USD: ${shopRates.usd ? Number(shopRates.usd).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'} · KRW: ${shopRates.krw ? Number(shopRates.krw).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'}`}
-          </div>
+          {isAdmin && <div className="page-subtitle">Admin: drag & drop</div>}
         </div>
         <div className="page-actions">
           <button
