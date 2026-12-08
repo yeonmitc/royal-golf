@@ -3,10 +3,9 @@
  * 제품 코드 Prefix별 동적 사이즈 옵션 & UI 표시 라벨 매핑
  *
  * Prefix 규칙:
- *  - GM-TP        : 남성 빅사이즈 X (M ~ 4XL + Free)
- *  - LM-TP        : 남성 빅사이즈 O (M ~ 8XL + Free)
+ *  - GM-TP / LM-TP : 상의 (S ~ 8XL + Free)
  *  - GW-TP / LW-TP : 여성 상의 (S ~ 2XL + Free)
- *  - GM-BT / LM-BT : 남성/여성 하의/바지 (S ~ 4XL + Free)
+ *  - GM-BT / LM-BT : 코드별 바지 사이즈 라벨
  *  - GM-GG        : 남성 장갑 (S ~ 2XL)
  *  - GW-GG        : 여성 장갑 (S ~ XL)
  *  - 그 외 전체   : Default (S ~ 3XL + Free)
@@ -14,16 +13,22 @@
 
 const SIZE_MAPS = Object.freeze({
   MENS_TOP_SMALL: [
+    { key: 'S', label: 'S (90)' },
     { key: 'M', label: 'M (95)' },
     { key: 'L', label: 'L (100)' },
     { key: 'XL', label: 'XL (105)' },
     { key: '2XL', label: '2XL (110)' },
     { key: '3XL', label: '3XL (115)' },
     { key: '4XL', label: '4XL (120)' },
+    { key: '5XL', label: '5XL (125)' },
+    { key: '6XL', label: '6XL (130)' },
+    { key: '7XL', label: '7XL (135)' },
+    { key: '8XL', label: '8XL (140)' },
     { key: 'Free', label: 'Free' },
   ],
 
   MENS_TOP_BIG: [
+    { key: 'S', label: 'S (90)' },
     { key: 'M', label: 'M (95)' },
     { key: 'L', label: 'L (100)' },
     { key: 'XL', label: 'XL (105)' },
@@ -46,7 +51,18 @@ const SIZE_MAPS = Object.freeze({
     { key: 'Free', label: 'Free' },
   ],
 
-  PANTS: [
+  GM_PANTS: [
+    { key: 'S', label: 'S (30~31)' },
+    { key: 'M', label: 'M (32)' },
+    { key: 'L', label: 'L (33~34)' },
+    { key: 'XL', label: 'XL (35~36)' },
+    { key: '2XL', label: '2XL (37~38)' },
+    { key: '3XL', label: '3XL' },
+    { key: '4XL', label: '4XL' },
+    { key: 'Free', label: 'Free' },
+  ],
+
+  LM_PANTS: [
     { key: 'S', label: 'S (30~31)' },
     { key: 'M', label: 'M (32)' },
     { key: 'L', label: 'L (33)' },
@@ -115,8 +131,11 @@ export function getSizeOptionsByCode(productCode) {
   if (code.startsWith('GW-TP') || code.startsWith('LW-TP')) {
     return SIZE_MAPS.WOMENS_TOP;
   }
-  if (code.startsWith('GM-BT') || code.startsWith('LM-BT')) {
-    return SIZE_MAPS.PANTS;
+  if (code.startsWith('GM-BT')) {
+    return SIZE_MAPS.GM_PANTS;
+  }
+  if (code.startsWith('LM-BT')) {
+    return SIZE_MAPS.LM_PANTS;
   }
   if (code.startsWith('GM-GG')) {
     return SIZE_MAPS.GLOVES_MENS;

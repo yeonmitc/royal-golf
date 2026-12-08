@@ -12,10 +12,12 @@ export default function Modal({
   footer,
   size = 'md',
   containerStyle,
+  contentStyle,
   align = 'center',
   topOffset = 0,
   className = '',
   hideCloseButton = false,
+  closeOnOverlayClick = false,
   fullScreen = false,
 }) {
   const overlayRef = useRef(null);
@@ -96,6 +98,9 @@ export default function Modal({
       ref={overlayRef}
       role="dialog"
       aria-modal="true"
+      onClick={(event) => {
+        if (closeOnOverlayClick && event.target === event.currentTarget) onClose?.();
+      }}
       style={{
         position: 'fixed',
         inset: 0,
@@ -182,7 +187,7 @@ export default function Modal({
           </div>
         )}
 
-        <div className="text-sm text-[var(--text-main)]" style={{ marginTop: 4 }}>
+        <div className="text-sm text-[var(--text-main)]" style={{ marginTop: 4, ...(contentStyle || {}) }}>
           {children}
         </div>
 

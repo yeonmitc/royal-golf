@@ -393,7 +393,18 @@ export function PaletteIcon({ className, size = 16, strokeWidth = 1.5, color = '
   );
 }
 
+export function CalculatorIcon({ className, size = 16, strokeWidth = 1.8, color = 'currentColor' }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <rect x="5" y="2" width="14" height="20" rx="2" />
+      <rect x="8" y="5" width="8" height="4" rx="0.5" />
+      <path d="M8 13h1m3 0h1m3 0h1M8 17h1m3 0h1m3 0h1" />
+    </svg>
+  );
+}
+
 const ICON_MAP = {
+  calculator: CalculatorIcon,
   palette: PaletteIcon,
   search: SearchIcon,
   refresh: RefreshIcon,

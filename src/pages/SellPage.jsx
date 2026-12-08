@@ -1,6 +1,6 @@
 // src/pages/SellPage.jsx
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BarcodeListener from '../components/common/BarcodeListener';
 import Button from '../components/common/Button';
@@ -26,6 +26,8 @@ import {
 import { useProductInventoryList } from '../features/products/productHooks';
 import ProductScanResult from '../features/products/components/ProductScanResult';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
+import { convertPhpPaymentAmount } from '../features/sales/paymentConversion';
+import { readShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { copyTextToClipboard, formatSaleCopyLine } from '../features/sales/salesClipboard';
 import { useCartStore } from '../store/cartStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -47,8 +49,71 @@ function calculateGuidePrice(price, { isPeter, isMrMoon, isKakaoFriend, isNowtra
   return amount;
 }
 
+function hasMixColorRequiringChange(items) {
+  return items.some((item) =>
+    !['GA-OT-EX-MX-02', 'GA-GC-RT-BK-01'].includes(String(item.code || '').trim()) &&
+    String(item.color || '').trim().toLowerCase() === 'mix'
+  );
+}
+
+function formatCalculatorInput(value) {
+  const [whole, fraction] = String(value || '').split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
 export default function SellPage() {
   const [code, setCode] = useState('');
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [calculatorMobile, setCalculatorMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
+  const [calculatorPhp, setCalculatorPhp] = useState('');
+  const [calculatorRates, setCalculatorRates] = useState({ krw: '', usd: '' });
+  const [calculatorRateDraft, setCalculatorRateDraft] = useState('');
+  const [calculatorRateEditor, setCalculatorRateEditor] = useState('');
+  const [paymentCurrency, setPaymentCurrency] = useState('PHP');
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 640px)');
+    const onChange = () => setCalculatorMobile(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+  const shopRates = readShopExchangeRates();
+  const calculatorAmount = Number(calculatorPhp) || 0;
+  const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
+  const calculatorUsd = convertPhpPaymentAmount(calculatorAmount, 'USD', calculatorRates.usd);
+  const toggleCalculatorRateEditor = (currency) => {
+    if (calculatorRateEditor === currency) {
+      setCalculatorRateEditor('');
+      return;
+    }
+    setCalculatorRateDraft(String(calculatorRates[currency] || ''));
+    setCalculatorRateEditor(currency);
+  };
+  const applyCalculatorRate = (currency) => {
+    const rate = Number(calculatorRateDraft.replace(/,/g, ''));
+    if (!Number.isFinite(rate) || rate <= 0) {
+      showToast('환율은 0보다 커야 합니다.');
+      return;
+    }
+    setCalculatorRates((current) => ({ ...current, [currency]: rate }));
+    setCalculatorRateEditor('');
+  };
+  const openCalculator = () => {
+    const rates = readShopExchangeRates();
+    setCalculatorRates({ krw: rates.krw, usd: rates.usd });
+    setCalculatorRateDraft('');
+    setCalculatorRateEditor('');
+    setCalculatorOpen(true);
+  };
+  const pressCalculatorKey = (key) => {
+    if (key === 'C') return setCalculatorPhp('');
+    if (key === '⌫') return setCalculatorPhp((current) => current.slice(0, -1));
+    setCalculatorPhp((current) => {
+      if (key === '.' && current.includes('.')) return current;
+      const next = `${current}${key}`;
+      return /^\d{0,9}(?:\.\d{0,2})?$/.test(next) ? next : current;
+    });
+  };
   const navigate = useNavigate();
   const { showToast, showAppError } = useToast();
 
@@ -126,7 +191,6 @@ export default function SellPage() {
   }, [guides]);
 
   const [localGuideModalOpen, setLocalGuideModalOpen] = useState(false);
-  const [copiedItemCount, setCopiedItemCount] = useState(0);
   const [localGuideDraft, setLocalGuideDraft] = useState('');
   const [localGuideErr, setLocalGuideErr] = useState('');
   const [selectedLocalGuideId, setSelectedLocalGuideId] = useState(''); // existing local guide ID
@@ -147,14 +211,32 @@ export default function SellPage() {
   const displayTotalPrice = cartItems.reduce((sum, item) => {
     return sum + calculateItemPrice(item.unitPricePhp) * item.qty;
   }, 0);
+  const selectedRate = Number(shopRates[paymentCurrency.toLowerCase()]);
+  const convertForDisplay = (phpAmount) => {
+    const amount = convertPhpPaymentAmount(phpAmount, paymentCurrency, selectedRate);
+    return amount == null ? '—' : amount.toLocaleString('en-US');
+  };
+  const displayPaymentTotal = paymentCurrency === 'PHP'
+    ? displayTotalPrice
+    : cartItems.reduce((sum, item) => sum + (convertPhpPaymentAmount(
+      calculateItemPrice(item.unitPricePhp) * item.qty,
+      paymentCurrency,
+      selectedRate
+    ) || 0), 0);
+  const hasUnchangedMixColor = hasMixColorRequiringChange(cartItems);
 
   const { mutateAsync: checkoutCart, isPending: isCheckoutPending } = useCheckoutCartMutation();
 
   const handleCheckout = async () => {
+    if (isCheckoutPending) return;
     const currentItems = useCartStore.getState().items;
     const currentGuideId = useCartStore.getState().guideId;
     const currentLocalGuideName = useCartStore.getState().localGuideName;
     if (currentItems.length === 0) return;
+    if (hasMixColorRequiringChange(currentItems)) {
+      showToast('change mix color to other');
+      return;
+    }
 
     // Stock validation before checkout
     for (const item of currentItems) {
@@ -268,35 +350,31 @@ export default function SellPage() {
         saveRentalMetaForSoldAt(result.soldAt, rentalEntries);
       }
 
-      let copied = false;
-      try {
-        const saleLines = receiptItems.map((item) => formatSaleCopyLine({
-          soldAt: result.soldAt,
-          code: item.code,
-          sizeDisplay: item.size,
-          color: item.color,
-          qty: item.qty,
-          price: item.price * item.qty,
-        }));
-        await copyTextToClipboard(saleLines.join('\n'));
-        copied = true;
-      } catch (copyError) {
-        console.error('Sale saved, but clipboard copy failed.', copyError);
-      }
-
       clearCart();
       if (result && result.isOffline) {
         showToast(
           'Sale saved on this device. This sale will be synced when the internet connection is restored.'
         );
       }
-      if (copied) {
-        setCopiedItemCount(receiptItems.length);
-        setTimeout(() => navigate('/sales'), 1000);
-      } else {
-        showToast('Sale saved, but clipboard copy failed. Copy the rows from Sales History.');
-        navigate('/sales');
-      }
+
+      // Navigate immediately; clipboard copy runs in background and reports via global toast.
+      const saleLines = receiptItems.map((item) => formatSaleCopyLine({
+        soldAt: result.soldAt,
+        code: item.code,
+        sizeDisplay: item.size,
+        color: item.color,
+        qty: item.qty,
+        price: item.price * item.qty,
+      }));
+      copyTextToClipboard(saleLines.join('\n'))
+        .then(() => {
+          showToast(`Copied ${receiptItems.length} item(s) to clipboard.`);
+        })
+        .catch((copyError) => {
+          console.error('Sale saved, but clipboard copy failed.', copyError);
+          showToast('Sale saved, but clipboard copy failed. Copy the rows from Sales History.');
+        });
+      navigate('/sales');
     } catch (e) {
       console.error(e);
       const {
@@ -347,7 +425,10 @@ export default function SellPage() {
       {/* Header */}
       <div className="page-header">
         <div>
-          <div className="page-title">Sell</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="page-title">Sell</div>
+            <Button type="button" variant="outline" size="sm" icon="calculator" aria-label="PHP 환율 계산기" title="PHP 환율 계산기" onClick={openCalculator} />
+          </div>
           <div className="page-subtitle">scan for sale product</div>
         </div>
 
@@ -621,11 +702,11 @@ export default function SellPage() {
                         if (isDiscounted) {
                           return (
                             <span style={{ color: '#ef4444', fontWeight: 'bold' }}>
-                              {finalAmount.toLocaleString('en-PH')}
+                              {convertForDisplay(finalAmount)} {paymentCurrency}
                             </span>
                           );
                         }
-                        return finalAmount.toLocaleString('en-PH');
+                        return `${convertForDisplay(finalAmount)} ${paymentCurrency}`;
                       })(),
                       action: (
                         <Button
@@ -649,7 +730,8 @@ export default function SellPage() {
 
             {cartItems.length > 0 && (
               <div className="mt-4" style={{ paddingBottom: 8 }}>
-                <div className="mb-2 px-1">
+                <div className="mb-2 px-1" style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 12 }}>
+                  <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                   <label className="text-xs font-semibold text-gray-500 mb-1 block">Guide</label>
                   <select
                     className="w-full border rounded px-2 py-1.5 text-sm"
@@ -695,12 +777,29 @@ export default function SellPage() {
                       </option>
                     ))}
                   </select>
+                  </div>
+                  <div role="radiogroup" aria-label="Payment currency" style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
+                    {['PHP', 'USD', 'KRW'].map((currency) => (
+                      <Button
+                        key={currency}
+                        type="button"
+                        role="radio"
+                        aria-checked={paymentCurrency === currency}
+                        variant={paymentCurrency === currency ? 'primary' : 'outline'}
+                        size="sm"
+                        disabled={isCheckoutPending}
+                        onClick={() => setPaymentCurrency(currency)}
+                      >
+                        {currency}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
 
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'auto repeat(2, minmax(0, 1fr))',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
                     alignItems: 'center',
                     gap: 12,
                     marginTop: 8,
@@ -737,9 +836,9 @@ export default function SellPage() {
                     <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{totalQty}</span>{' '}
                     items ·{' '}
                     <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                      {displayTotalPrice.toLocaleString('en-PH')}
+                      {paymentCurrency !== 'PHP' && !(selectedRate > 0) ? '—' : displayPaymentTotal.toLocaleString('en-US')}
                     </span>{' '}
-                    PHP
+                    {paymentCurrency}
                   </span>
                   <div
                     style={{
@@ -768,8 +867,9 @@ export default function SellPage() {
                       variant="primary"
                       size="sm"
                       disabled={isCheckoutPending}
+                      aria-disabled={hasUnchangedMixColor || isCheckoutPending}
                       className="w-full whitespace-nowrap"
-                      style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                      style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', transform: hasUnchangedMixColor ? 'none' : undefined }}
                       onClick={handleCheckout}
                     >
                       {isCheckoutPending ? 'Processing sale...' : 'Payment'}
@@ -782,12 +882,64 @@ export default function SellPage() {
         </div>
       </div>
       <Modal
-        open={copiedItemCount > 0}
-        onClose={() => {}}
-        title={`${copiedItemCount} items data is copied`}
+        open={calculatorOpen}
+        onClose={() => setCalculatorOpen(false)}
+        title="환율 계산기"
         size="content"
-        hideCloseButton
-      />
+        footer={null}
+        closeOnOverlayClick
+        contentStyle={calculatorMobile ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : undefined}
+        containerStyle={calculatorMobile
+          ? { width: '100vw', height: '100dvh', maxWidth: '100vw', maxHeight: '100dvh', borderRadius: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }
+          : { width: 360, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto' }}
+      >
+        <div style={{ display: 'grid', gap: calculatorMobile ? 8 : 12, flex: calculatorMobile ? 1 : undefined, minHeight: 0, gridTemplateRows: calculatorMobile ? 'auto auto minmax(0, 1fr)' : undefined }}>
+          <Input
+            label="PHP"
+            type="text"
+            inputMode="decimal"
+            value={formatCalculatorInput(calculatorPhp)}
+            onChange={(e) => {
+              const next = e.target.value.replace(/,/g, '');
+              if (/^\d{0,9}(?:\.\d{0,2})?$/.test(next)) setCalculatorPhp(next);
+            }}
+            placeholder="페소 금액 입력"
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
+              <button type="button" onClick={() => toggleCalculatorRateEditor('krw')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'krw'}>
+                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>KRW · 환율 수정</span>
+                <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{calculatorKrw == null ? '환율 미설정' : `₩${calculatorKrw.toLocaleString('en-US')}`}</strong>
+              </button>
+              {calculatorRateEditor === 'krw' && (
+                <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
+                  <Input label="1 PHP = KRW" type="text" inputMode="decimal" value={formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('krw'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
+                  <Button type="button" variant="primary" size="sm" icon="check" aria-label="KRW 환율 적용" onClick={() => applyCalculatorRate('krw')} style={{ width: 32, height: 32, minWidth: 32, padding: 0 }} />
+                </div>
+              )}
+            </div>
+            <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
+              <button type="button" onClick={() => toggleCalculatorRateEditor('usd')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'usd'}>
+                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>USD · 환율 수정</span>
+                <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{calculatorUsd == null ? '환율 미설정' : `$${calculatorUsd.toLocaleString('en-US')}`}</strong>
+              </button>
+              {calculatorRateEditor === 'usd' && (
+                <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
+                  <Input label="1 USD = PHP" type="text" inputMode="decimal" value={formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('usd'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
+                  <Button type="button" variant="primary" size="sm" icon="check" aria-label="USD 환율 적용" onClick={() => applyCalculatorRate('usd')} style={{ width: 32, height: 32, minWidth: 32, padding: 0 }} />
+                </div>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gridTemplateRows: 'repeat(4, minmax(0, 1fr))', gap: 4, minHeight: 0 }}>
+            {['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', '⌫'].map((key) => (
+              <Button key={key} type="button" variant={key === 'C' || key === '⌫' ? 'outline' : 'primary'} size="md" onClick={() => pressCalculatorKey(key)} style={{ width: '100%', height: calculatorMobile ? '100%' : 44, minHeight: 0, borderRadius: 4, boxShadow: 'none', transform: 'none' }}>
+                {key}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </Modal>
       <Modal
         open={localGuideModalOpen}
         onClose={() => {

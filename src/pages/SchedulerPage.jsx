@@ -5,6 +5,7 @@ import Modal from '../components/common/Modal';
 import { useToast } from '../context/ToastContext';
 import { sbDelete, sbInsert, sbSelect, sbUpdate } from '../db/supabaseRest';
 import { useEmployees } from '../features/employees/employeesHooks';
+import { fetchReferenceExchangeRates, readShopExchangeRates, saveShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { getThreeStaffDailyRate, getThreeStaffShiftsForDate, getWeekendNewShiftsForDate } from '../features/employees/threeStaffSchedule';
 import { useAdminStore } from '../store/adminStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -13,6 +14,35 @@ export default function SchedulerPage() {
   const { showToast, showToastTyped } = useToast();
   const isAdmin = useAdminStore((s) => s.isAuthorized());
   const { data: employees = [] } = useEmployees();
+  const [shopRates, setShopRates] = useState(readShopExchangeRates);
+  const [rateLoading, setRateLoading] = useState(false);
+  const [rateError, setRateError] = useState('');
+  const refreshReferenceRates = async () => {
+    if (rateLoading) return;
+    setRateLoading(true);
+    setRateError('');
+    try {
+      const reference = await fetchReferenceExchangeRates();
+      setShopRates((current) => ({ ...current, reference }));
+    } catch {
+      setRateError('기준 환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.');
+    } finally {
+      setRateLoading(false);
+    }
+  };
+  const saveRates = () => {
+    const krw = Number(shopRates.krw);
+    const usd = Number(shopRates.usd);
+    if (!(krw > 0 && usd > 0)) {
+      setRateError('Shop 환율은 모두 0보다 커야 합니다.');
+      return;
+    }
+    const next = { ...shopRates, krw, usd };
+    saveShopExchangeRates(next);
+    setShopRates(next);
+    setRateError('');
+    showToast('Shop 환율을 저장했습니다.');
+  };
 
   const toDateKey = (d) => {
     const y = d.getFullYear();
@@ -2021,7 +2051,14 @@ export default function SchedulerPage() {
     <div className="page-root">
       <div className="page-header">
         <div>
-          <div className="page-title">Scheduler</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 }}>
+            <div className="page-title">Scheduler</div>
+            {!isAdmin && (shopRates.krw || shopRates.usd) && (
+              <span className="text-sm" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+                Shop 환율 · 1 PHP = {shopRates.krw ? Number(shopRates.krw).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'} KRW · 1 USD = {shopRates.usd ? Number(shopRates.usd).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'} PHP
+              </span>
+            )}
+          </div>
           <div className="page-subtitle">{isAdmin ? 'Admin: drag & drop' : 'Staff: view only'}</div>
         </div>
         <div className="page-actions">
@@ -2106,6 +2143,26 @@ export default function SchedulerPage() {
           )}
         </div>
       </div>
+
+      {isAdmin && (
+        <section className="page-card" style={{ marginBottom: 16, padding: 16 }}>
+          <div style={{ fontWeight: 800, color: 'var(--gold-soft)' }}>SHOP EXCHANGE RATES</div>
+          <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10, marginTop: 12, minWidth: 0 }}>
+            <Button type="button" variant="outline" size="sm" onClick={refreshReferenceRates} loading={rateLoading} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
+              기준 환율 새로고침
+            </Button>
+            <Input label={shopRates.reference ? `Shop KRW / PHP · 기준 ${shopRates.reference.krw}` : 'Shop KRW / PHP'} type="number" min="0.000001" step="any" value={shopRates.krw} onChange={(e) => setShopRates((current) => ({ ...current, krw: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
+            <Input label={shopRates.reference ? `Shop PHP / USD · 기준 ${Number(shopRates.reference.usd).toFixed(2)}` : 'Shop PHP / USD'} type="number" min="0.000001" step="any" value={shopRates.usd} onChange={(e) => setShopRates((current) => ({ ...current, usd: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
+            {shopRates.reference && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setShopRates((current) => ({ ...current, krw: current.reference.krw, usd: current.reference.usd }))} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
+                기준 환율 적용
+              </Button>
+            )}
+            <Button type="button" variant="primary" size="sm" onClick={saveRates} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>Shop 환율 저장</Button>
+          </div>
+          {rateError && <div role="alert" style={{ color: '#ef4444', marginTop: 8 }}>{rateError}</div>}
+        </section>
+      )}
 
       <section className="page-card scheduler-page-card">
         <div
