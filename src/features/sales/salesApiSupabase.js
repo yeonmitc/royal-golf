@@ -823,11 +823,17 @@ export async function checkoutCartWithOfflineFallback(payload) {
   // 4a. Optional guide re-normalization (only online; offline uses the
   //     booleans already passed in)
   if (guideId) {
-    const gids = await sbSelect('guides', {
-      select: 'id,name',
-      filters: [{ column: 'id', op: 'eq', value: guideId }],
-      limit: 1,
-    });
+    let gids;
+    console.time('[checkout] guide_verify');
+    try {
+      gids = await sbSelect('guides', {
+        select: 'id,name',
+        filters: [{ column: 'id', op: 'eq', value: guideId }],
+        limit: 1,
+      });
+    } finally {
+      console.timeEnd('[checkout] guide_verify');
+    }
     const g = Array.isArray(gids) && gids.length ? gids[0] : null;
     if (!g) throw new Error('Selected guide could not be verified. Please try again.');
     const norm = String(g.name || '')
@@ -842,12 +848,18 @@ export async function checkoutCartWithOfflineFallback(payload) {
   {
     const inList = buildInList(productCodes);
     try {
-      const products = productCodes.length
-        ? await sbSelect('products', {
-            select: 'code,name,sale_price,free_gift,no,kprice',
-            filters: [{ column: 'code', op: 'in', value: inList }],
-          })
-        : [];
+      let products;
+      console.time('[checkout] products_query');
+      try {
+        products = productCodes.length
+          ? await sbSelect('products', {
+              select: 'code,name,sale_price,free_gift,no,kprice',
+              filters: [{ column: 'code', op: 'in', value: inList }],
+            })
+          : [];
+      } finally {
+        console.timeEnd('[checkout] products_query');
+      }
       for (const p of products || []) {
         productMap.set(p.code, {
           code: p.code,
@@ -924,6 +936,7 @@ export async function checkoutCartWithOfflineFallback(payload) {
     };
     const withLocal =
       !guideId && localGuideName ? { ...baseRow, local_guide_name: localGuideName } : baseRow;
+    console.time('[checkout] sale_groups_insert');
     try {
       await sbInsert('sale_groups', [withLocal], { returning: 'minimal' });
     } catch (e) {
@@ -938,76 +951,92 @@ export async function checkoutCartWithOfflineFallback(payload) {
       } else {
         throw e;
       }
+    } finally {
+      console.timeEnd('[checkout] sale_groups_insert');
     }
 
     let inserted;
     const removed = new Set();
     let rowsToInsert = salesToInsert;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        inserted = await sbInsert('sales', rowsToInsert, { returning: 'representation' });
-        break;
-      } catch (e) {
-        const msg = String(e?.message || '').toLowerCase();
-        const before = removed.size;
-        if (msg.includes('free_gift')) removed.add('free_gift');
-        if (msg.includes('color')) removed.add('color');
-        if (msg.includes('list_price')) removed.add('list_price');
-        if (removed.size === before) throw e;
-        rowsToInsert = salesToInsert.map((row) => {
-          const next = { ...row };
-          for (const k of removed) delete next[k];
-          return next;
-        });
+    console.time('[checkout] sales_insert');
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          inserted = await sbInsert('sales', rowsToInsert, { returning: 'representation' });
+          break;
+        } catch (e) {
+          const msg = String(e?.message || '').toLowerCase();
+          const before = removed.size;
+          if (msg.includes('free_gift')) removed.add('free_gift');
+          if (msg.includes('color')) removed.add('color');
+          if (msg.includes('list_price')) removed.add('list_price');
+          if (removed.size === before) throw e;
+          rowsToInsert = salesToInsert.map((row) => {
+            const next = { ...row };
+            for (const k of removed) delete next[k];
+            return next;
+          });
+        }
       }
+      if (!inserted) throw new Error('Failed to insert sales rows.');
+    } finally {
+      console.timeEnd('[checkout] sales_insert');
     }
-    if (!inserted) throw new Error('Failed to insert sales rows.');
     saleRowsCreated = true;
     const saleId = inserted?.[0]?.id ?? 0;
 
     try {
-      await sbRpc('finalize_sale_group', { p_group_id: saleGroupId });
+      console.time('[checkout] finalize_sale_group');
+      try {
+        await sbRpc('finalize_sale_group', { p_group_id: saleGroupId });
+      } finally {
+        console.timeEnd('[checkout] finalize_sale_group');
+      }
     } catch (e) {
       console.error('Failed to finalize sale group:', e);
     }
 
     if (isPeter || isMrMoon) {
-      const discountRate = isPeter ? 0.8 : 0.9;
-      const savedRows = await sbSelect('sales', {
-        select: 'id,list_price,price,free_gift',
-        filters: [{ column: 'sale_group_id', op: 'eq', value: saleGroupId }],
-      });
-      if (savedRows.length !== salesToInsert.length) {
-        throw new Error(
-          'Sale saved, but cash discount verification failed. Check Sales List before retrying.'
-        );
-      }
-      let corrected = false;
-      for (const row of savedRows) {
-        const listPrice = Number(row.list_price ?? 0);
-        const expectedPrice =
-          row.free_gift || listPrice === 0
-            ? 0
-            : listPrice > 1000
-              ? Math.ceil((listPrice * discountRate) / 100) * 100
-              : listPrice;
-        if (Number(row.price) === expectedPrice) continue;
-        const updated = await sbUpdate(
-          'sales',
-          { price: expectedPrice },
-          {
-            filters: [{ column: 'id', op: 'eq', value: row.id }],
-            returning: 'representation',
-          }
-        );
-        if (Number(updated?.[0]?.price) !== expectedPrice) {
+      console.time('[checkout] discount_verify');
+      try {
+        const discountRate = isPeter ? 0.8 : 0.9;
+        // The INSERT requests row representation, including values set by
+        // BEFORE INSERT triggers, so a second read of the same rows is redundant.
+        const savedRows = inserted;
+        if (!Array.isArray(savedRows) || savedRows.length !== salesToInsert.length) {
           throw new Error(
             'Sale saved, but cash discount verification failed. Check Sales List before retrying.'
           );
         }
-        corrected = true;
+        let corrected = false;
+        for (const row of savedRows) {
+          const listPrice = Number(row.list_price ?? 0);
+          const expectedPrice =
+            row.free_gift || listPrice === 0
+              ? 0
+              : listPrice > 1000
+                ? Math.ceil((listPrice * discountRate) / 100) * 100
+                : listPrice;
+          if (Number(row.price) === expectedPrice) continue;
+          const updated = await sbUpdate(
+            'sales',
+            { price: expectedPrice },
+            {
+              filters: [{ column: 'id', op: 'eq', value: row.id }],
+              returning: 'representation',
+            }
+          );
+          if (Number(updated?.[0]?.price) !== expectedPrice) {
+            throw new Error(
+              'Sale saved, but cash discount verification failed. Check Sales List before retrying.'
+            );
+          }
+          corrected = true;
+        }
+        if (corrected) await sbRpc('finalize_sale_group', { p_group_id: saleGroupId });
+      } finally {
+        console.timeEnd('[checkout] discount_verify');
       }
-      if (corrected) await sbRpc('finalize_sale_group', { p_group_id: saleGroupId });
     }
 
     // Notify today's sales cache to refresh (non-blocking)

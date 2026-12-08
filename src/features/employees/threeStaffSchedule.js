@@ -28,74 +28,36 @@ export function getWeekendNewShiftsForDate(date, staff) {
   }));
 }
 
-const WEEK_A = [
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'FT-E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 2, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 2, type: 'FT-E' }],
-];
-
-const WEEK_B = [
-  [{ idx: 0, type: 'M' }, { idx: 2, type: 'FT-E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'FT-E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 2, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 2, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'E' }],
-];
-
-const WEEK_C = [
-  [{ idx: 2, type: 'M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 2, type: 'FT-M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 1, type: 'E' }],
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'E' }],
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'E' }],
-  [{ idx: 2, type: 'M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 2, type: 'FT-M' }, { idx: 0, type: 'E' }],
-];
-
-const WEEK_D = [
-  [{ idx: 2, type: 'FT-M' }, { idx: 1, type: 'E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'E' }],
-  [{ idx: 2, type: 'M' }, { idx: 1, type: 'E' }],
-  [{ idx: 2, type: 'M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 2, type: 'FT-M' }, { idx: 0, type: 'E' }],
-];
-
-const WEEK_E = [
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 2, type: 'FT-E' }],
-  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'E' }],
-  [{ idx: 0, type: 'M' }, { idx: 1, type: 'E' }],
-  [{ idx: 0, type: 'M' }, { idx: 2, type: 'E' }],
-  [{ idx: 1, type: 'M' }, { idx: 2, type: 'FT-E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'E' }],
-];
-
-const WEEK_F = [
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'FT-E' }],
-  [{ idx: 1, type: 'M' }, { idx: 0, type: 'E' }],
+// Janice works Sunday-Tuesday and Thursday-Saturday; New works Sunday-Wednesday.
+// Alternating time bands keep Janice's blocks consistent across week boundaries.
+const WEEK_1 = [
+  [{ idx: 2, type: 'FT-M' }, { idx: 0, type: 'FT-E' }],
+  [{ idx: 2, type: 'FT-M' }, { idx: 0, type: 'FT-E' }],
   [{ idx: 2, type: 'M' }, { idx: 0, type: 'E' }],
-  [{ idx: 2, type: 'M' }, { idx: 1, type: 'FT-E' }],
-  [{ idx: 2, type: 'FT-M' }, { idx: 0, type: 'E' }],
-  [{ idx: 2, type: 'FT-M' }, { idx: 1, type: 'E' }],
+  [{ idx: 2, type: 'M' }, { idx: 1, type: 'E' }],
+  [{ idx: 0, type: 'M' }, { idx: 1, type: 'E' }],
+  [{ idx: 0, type: 'M' }, { idx: 1, type: 'FT-E' }],
+  [{ idx: 0, type: 'M' }, { idx: 1, type: 'FT-E' }],
 ];
 
-const SIX_WEEK_CYCLE = [WEEK_A, WEEK_B, WEEK_C, WEEK_D, WEEK_E, WEEK_F];
+const WEEK_2 = [
+  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'FT-E' }],
+  [{ idx: 0, type: 'FT-M' }, { idx: 2, type: 'FT-E' }],
+  [{ idx: 0, type: 'M' }, { idx: 2, type: 'E' }],
+  [{ idx: 1, type: 'M' }, { idx: 2, type: 'E' }],
+  [{ idx: 1, type: 'M' }, { idx: 0, type: 'E' }],
+  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'E' }],
+  [{ idx: 1, type: 'FT-M' }, { idx: 0, type: 'E' }],
+];
+
+const FOUR_WEEK_CYCLE = [WEEK_1, WEEK_2, WEEK_1, WEEK_2];
 
 export function getThreeStaffShiftsForDate(date, staff) {
   const targetUtc = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
   const diffDays = Math.floor((targetUtc - ANCHOR_SUNDAY_UTC) / MS_PER_DAY);
-  const cycleDay = ((diffDays % 42) + 42) % 42;
+  const cycleDay = ((diffDays % 28) + 28) % 28;
   const dayOfWeek = new Date(targetUtc).getUTCDay();
-  const schedule = SIX_WEEK_CYCLE[Math.floor(cycleDay / 7)];
+  const schedule = FOUR_WEEK_CYCLE[Math.floor(cycleDay / 7)];
   return schedule[dayOfWeek].map(({ idx, type }) => ({
     employee: staff[idx],
     type,

@@ -4,95 +4,65 @@ import { getThreeStaffDailyRate, getThreeStaffShiftsForDate } from './threeStaff
 
 const staff = ['Janice', 'Berlyn', 'New'];
 const shiftsOn = (day) => getThreeStaffShiftsForDate(new Date(2026, 10, 29 + day), staff);
+const isFull = ({ type }) => type === 'FT-M' || type === 'FT-E';
+const isMorning = ({ type }) => type === 'M' || type === 'FT-M';
 
-test('each of six weeks has two workers daily, 5/5/4 workdays, and two full shifts each', () => {
-  for (let week = 0; week < 6; week++) {
-    const days = new Map(staff.map((name) => [name, 0]));
-    const full = new Map(staff.map((name) => [name, 0]));
-    const fullTypes = { 'FT-M': 0, 'FT-E': 0 };
-    let pay = 0;
+function workBlocks(days) {
+  const blocks = [];
+  for (const day of days) {
+    const last = blocks.at(-1);
+    if (last && last.at(-1) === day - 1) last.push(day);
+    else blocks.push([day]);
+  }
+  return blocks.map((block) => block.length);
+}
+
+test('four-week cycle follows staffing, FT, and work-block rules', () => {
+  for (let week = 0; week < 4; week++) {
+    const workdays = new Map(staff.map((name) => [name, []]));
+    const fullDays = new Map(staff.map((name) => [name, []]));
+
     for (let day = 0; day < 7; day++) {
       const shifts = shiftsOn(week * 7 + day);
       assert.equal(shifts.length, 2);
       assert.equal(new Set(shifts.map(({ employee }) => employee)).size, 2);
-      assert.equal(shifts.filter(({ start }) => start === '06:00').length, 1);
-      assert.equal(shifts.filter(({ start }) => start !== '06:00').length, 1);
+      assert.equal(shifts.filter(isMorning).length, 1);
+      assert.equal(shifts.filter((shift) => !isMorning(shift)).length, 1);
+      assert.equal(shifts.filter(isFull).length, [0, 1].includes(day) ? 2 : [5, 6].includes(day) ? 1 : 0);
+
       for (const shift of shifts) {
-        days.set(shift.employee, days.get(shift.employee) + 1);
-        if (shift.hours === 9) full.set(shift.employee, full.get(shift.employee) + 1);
-        if (shift.type in fullTypes) fullTypes[shift.type]++;
-        pay += shift.rate;
+        workdays.get(shift.employee).push(day);
+        if (isFull(shift)) fullDays.get(shift.employee).push(day);
       }
     }
-    assert.deepEqual([...days.values()], [5, 5, 4]);
-    assert.deepEqual([...full.values()], [2, 2, 2]);
-    assert.deepEqual(fullTypes, { 'FT-M': 3, 'FT-E': 3 });
-    assert.equal(pay, 7900);
-  }
-});
 
-test('weekend shifts are shared 8/9/7 across the six-week cycle', () => {
-  const weekends = new Map(staff.map((name) => [name, 0]));
-  for (let week = 0; week < 6; week++) {
-    for (const day of [0, 6]) {
-      for (const { employee } of shiftsOn(week * 7 + day)) {
-        weekends.set(employee, weekends.get(employee) + 1);
+    assert.deepEqual([...workdays.values()].map((days) => days.length), [6, 4, 4]);
+    assert.deepEqual([...fullDays.values()].map((days) => days.length), [2, 2, 2]);
+    assert.deepEqual(workBlocks(workdays.get('Janice')), [3, 3]);
+    assert.deepEqual(workBlocks(workdays.get('New')), [4]);
+    assert.deepEqual(fullDays.get('Berlyn'), [5, 6]);
+    for (const name of ['Janice', 'Berlyn']) {
+      if (workdays.get(name).length === 5) {
+        assert.deepEqual([...workBlocks(workdays.get(name))].sort(), [2, 3]);
       }
     }
   }
-  assert.deepEqual([...weekends.values()], [9, 8, 7]);
 });
 
-test('New works four days weekly in one time band', () => {
-  const expectedDays = [[1, 2, 3, 6], [0, 1, 2, 3], [0, 1, 5, 6], [0, 4, 5, 6], [1, 2, 4, 5], [3, 4, 5, 6]];
-  const morningWeeks = [false, false, true, true, false, true];
-  for (let week = 0; week < 6; week++) {
-    const days = [];
-    for (let day = 0; day < 7; day++) {
-      const shift = shiftsOn(week * 7 + day).find(({ employee }) => employee === 'New');
-      if (!shift) continue;
-      days.push(day);
-      assert.equal(shift.start === '06:00', morningWeeks[week]);
-    }
-    assert.deepEqual(days, expectedDays[week]);
-  }
-});
-
-test('Monday inventory pairs rotate through all three combinations with two full shifts', () => {
-  const expected = [['Janice', 'New'], ['Janice', 'New'], ['Berlyn', 'New'], ['Janice', 'Berlyn'], ['Berlyn', 'New'], ['Janice', 'Berlyn']];
-  for (let week = 0; week < 6; week++) {
-    const monday = shiftsOn(week * 7 + 1);
-    assert.deepEqual(monday.map(({ employee }) => employee).sort(), [...expected[week]].sort());
-    assert.deepEqual(monday.map(({ hours }) => hours), [9, 9]);
-  }
-});
-
-test('no worker changes between morning and evening on adjacent workdays, including the cycle boundary', () => {
-  for (let day = 0; day < 42; day++) {
+test('adjacent workdays keep one time band through all four week boundaries', () => {
+  for (let day = 0; day < 28; day++) {
     const today = shiftsOn(day);
     const tomorrow = shiftsOn(day + 1);
     for (const shift of today) {
       const next = tomorrow.find(({ employee }) => employee === shift.employee);
-      if (next) assert.equal(shift.start === '06:00', next.start === '06:00');
+      if (next) assert.equal(isMorning(shift), isMorning(next));
     }
   }
 });
 
-test('all workers stay within five consecutive days across the repeating cycle boundary', () => {
-  const streaks = new Map(staff.map((name) => [name, 0]));
-  for (let day = -42; day < 126; day++) {
-    const working = new Set(shiftsOn(day).map(({ employee }) => employee));
-    for (const name of staff) {
-      const streak = working.has(name) ? streaks.get(name) + 1 : 0;
-      assert.ok(streak <= 5, `${name} works ${streak} consecutive days through day ${day}`);
-      streaks.set(name, streak);
-    }
-  }
-});
-
-test('six-week pattern repeats across month and year boundaries', () => {
-  for (const day of [-42, -1, 0, 1, 6, 20, 21, 41, 42, 84]) {
-    assert.deepEqual(shiftsOn(day), shiftsOn(day + 42));
+test('cycle repeats across month and year boundaries', () => {
+  for (const day of [-28, -1, 0, 1, 6, 20, 21, 27, 28, 365]) {
+    assert.deepEqual(shiftsOn(day), shiftsOn(day + 28));
   }
 });
 

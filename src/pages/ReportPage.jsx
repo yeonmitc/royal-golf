@@ -684,9 +684,9 @@ export default function ReportPage() {
             />
             <KpiCard
               label="월 판매 요약"
-              value={`${formatNumber(selectedSummary?.total_sales_qty || 0)}개 / ${Number(selectedSummary?.total_sales || 0) > 0 ? ((Number(selectedSummary?.net_profit || 0) / Number(selectedSummary.total_sales)) * 100).toFixed(1) : '0.0'}%`}
+              value={`${formatNumber(selectedSummary?.total_sales_qty || 0)}개 / ${Number(selectedSummary?.total_sales || 0) > 0 ? ((Number(selectedSummary?.net_profit || 0) / Number(selectedSummary.total_sales)) * 100).toFixed(1) : '0.0'}% / ${Number(selectedSummary?.total_sales || 0) > 0 ? (((Number(selectedSummary?.net_profit || 0) + Number(selectedSummary?.inventory_purchase_cost || 0)) / Number(selectedSummary.total_sales)) * 100).toFixed(1) : '0.0'}%`}
               tone="blue"
-              formula={`순수익 ${formatPhp(selectedSummary?.net_profit || 0)} 기준 · 판매갯수 / 수익 퍼센트`}
+              formula={`순수익 ${formatPhp(selectedSummary?.net_profit || 0)} 기준 · 판매갯수 / 수익 퍼센트 / 의류 사입비 제외 퍼센트`}
             />
           </div>
 
