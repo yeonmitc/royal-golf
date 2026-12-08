@@ -62,12 +62,39 @@ function formatCalculatorInput(value) {
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
+const CALCULATOR_RATES_KEY = 'royal_calculator_rates_v1';
+
+function readCalculatorOverrides() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CALCULATOR_RATES_KEY) || '{}');
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function readCalculatorRates(shared = readShopExchangeRates()) {
+  const saved = readCalculatorOverrides();
+  return {
+    krw: Number(saved.krw) > 0 ? Number(saved.krw) : shared.krw,
+    usd: Number(saved.usd) > 0 ? Number(saved.usd) : shared.usd,
+  };
+}
+
+function saveCalculatorRate(currency, rate) {
+  try {
+    localStorage.setItem(CALCULATOR_RATES_KEY, JSON.stringify({ ...readCalculatorOverrides(), [currency]: rate }));
+  } catch {
+    // The current calculator session still works when storage is unavailable.
+  }
+}
+
 export default function SellPage() {
   const [code, setCode] = useState('');
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [calculatorMobile, setCalculatorMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [calculatorPhp, setCalculatorPhp] = useState('');
-  const [calculatorRates, setCalculatorRates] = useState({ krw: '', usd: '' });
+  const [calculatorRates, setCalculatorRates] = useState(readCalculatorRates);
   const [calculatorRateDraft, setCalculatorRateDraft] = useState('');
   const [calculatorRateEditor, setCalculatorRateEditor] = useState('');
   const [paymentCurrency, setPaymentCurrency] = useState('PHP');
@@ -79,7 +106,7 @@ export default function SellPage() {
     return () => media.removeEventListener('change', onChange);
   }, []);
   useEffect(() => {
-    fetchShopExchangeRates().then(setShopRates).catch(() => {});
+    if (isBrowserOnline()) fetchShopExchangeRates().then(setShopRates).catch(() => {});
   }, []);
   const calculatorAmount = Number(calculatorPhp) || 0;
   const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
@@ -98,19 +125,21 @@ export default function SellPage() {
       showToast('환율은 0보다 커야 합니다.');
       return;
     }
+    saveCalculatorRate(currency, rate);
     setCalculatorRates((current) => ({ ...current, [currency]: rate }));
     setCalculatorRateEditor('');
   };
   const openCalculator = () => {
-    const rates = shopRates;
-    setCalculatorRates({ krw: rates.krw, usd: rates.usd });
+    const rates = readCalculatorRates();
+    setCalculatorRates(rates);
     setCalculatorRateDraft('');
     setCalculatorRateEditor('');
     setCalculatorOpen(true);
+    if (!isBrowserOnline()) return;
     fetchShopExchangeRates()
       .then((latest) => {
         setShopRates(latest);
-        setCalculatorRates({ krw: latest.krw, usd: latest.usd });
+        setCalculatorRates(readCalculatorRates(latest));
       })
       .catch(() => {});
   };
