@@ -5,7 +5,7 @@ import Modal from '../components/common/Modal';
 import { useToast } from '../context/ToastContext';
 import { sbDelete, sbInsert, sbSelect, sbUpdate } from '../db/supabaseRest';
 import { useEmployees } from '../features/employees/employeesHooks';
-import { fetchReferenceExchangeRates, readShopExchangeRates, saveShopExchangeRates } from '../features/sales/shopExchangeRates';
+import { fetchReferenceExchangeRates, fetchShopExchangeRates, readShopExchangeRates, saveShopExchangeRates, updateShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { getThreeStaffDailyRate, getThreeStaffShiftsForDate, getWeekendNewShiftsForDate } from '../features/employees/threeStaffSchedule';
 import { useAdminStore } from '../store/adminStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -17,19 +17,17 @@ export default function SchedulerPage() {
   const [shopRates, setShopRates] = useState(readShopExchangeRates);
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError, setRateError] = useState('');
-  const refreshReferenceRates = useCallback(async (fillEmptyShopRates = false) => {
+  const [ratePasswordOpen, setRatePasswordOpen] = useState(false);
+  const [ratePassword, setRatePassword] = useState('');
+  const [rateSaving, setRateSaving] = useState(false);
+  const refreshReferenceRates = useCallback(async () => {
     setRateLoading(true);
     setRateError('');
     try {
       const reference = await fetchReferenceExchangeRates();
       const saved = readShopExchangeRates();
       saveShopExchangeRates({ ...saved, reference });
-      setShopRates((current) => ({
-        ...current,
-        reference,
-        krw: fillEmptyShopRates ? current.krw || reference.krw : current.krw,
-        usd: fillEmptyShopRates ? current.usd || reference.usd : current.usd,
-      }));
+      setShopRates((current) => ({ ...current, reference }));
     } catch {
       setRateError('기준 환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.');
     } finally {
@@ -37,7 +35,10 @@ export default function SchedulerPage() {
     }
   }, []);
   useEffect(() => {
-    refreshReferenceRates(true);
+    refreshReferenceRates();
+    fetchShopExchangeRates()
+      .then((rates) => setShopRates((current) => ({ ...current, krw: rates.krw, usd: rates.usd })))
+      .catch(() => setRateError('Shop 환율을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'));
   }, [refreshReferenceRates]);
   const saveRates = () => {
     const krw = Number(shopRates.krw);
@@ -46,11 +47,29 @@ export default function SchedulerPage() {
       setRateError('Shop 환율은 모두 0보다 커야 합니다.');
       return;
     }
-    const next = { ...shopRates, krw, usd };
-    saveShopExchangeRates(next);
-    setShopRates(next);
     setRateError('');
-    showToast('Shop 환율을 저장했습니다.');
+    setRatePassword('');
+    setRatePasswordOpen(true);
+  };
+  const confirmSaveRates = async () => {
+    if (rateSaving) return;
+    if (!ratePassword) {
+      setRateError('저장 비밀번호를 입력해 주세요.');
+      return;
+    }
+    setRateSaving(true);
+    setRateError('');
+    try {
+      const saved = await updateShopExchangeRates(Number(shopRates.krw), Number(shopRates.usd), ratePassword);
+      setShopRates((current) => ({ ...current, krw: saved.krw, usd: saved.usd }));
+      setRatePasswordOpen(false);
+      setRatePassword('');
+      showToast('Shop 환율을 저장했습니다.');
+    } catch {
+      setRateError('환율을 저장하지 못했습니다. 비밀번호와 서버 설정을 확인해 주세요.');
+    } finally {
+      setRateSaving(false);
+    }
   };
 
   const toDateKey = (d) => {
@@ -2167,11 +2186,19 @@ export default function SchedulerPage() {
                 기준 환율 적용
               </Button>
             )}
-            <Button type="button" variant="primary" size="sm" onClick={saveRates} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>Shop 환율 저장</Button>
+            <Button type="button" variant="primary" size="sm" onClick={saveRates} disabled={rateSaving} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>Shop 환율 저장</Button>
           </div>
           {rateError && <div role="alert" style={{ color: '#ef4444', marginTop: 8 }}>{rateError}</div>}
         </section>
       )}
+
+      <Modal open={ratePasswordOpen} onClose={() => { if (!rateSaving) setRatePasswordOpen(false); }} title="Shop 환율 저장" size="content" footer={null} containerStyle={{ width: 340, maxWidth: '90vw' }}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Input label="저장 비밀번호" type="password" value={ratePassword} onChange={(e) => setRatePassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') confirmSaveRates(); }} />
+          {rateError && <div role="alert" style={{ color: '#ef4444' }}>{rateError}</div>}
+          <Button type="button" variant="primary" onClick={confirmSaveRates} loading={rateSaving} disabled={rateSaving}>저장</Button>
+        </div>
+      </Modal>
 
       <section className="page-card scheduler-page-card">
         <div

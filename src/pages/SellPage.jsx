@@ -27,7 +27,7 @@ import { useProductInventoryList } from '../features/products/productHooks';
 import ProductScanResult from '../features/products/components/ProductScanResult';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
 import { convertPhpPaymentAmount } from '../features/sales/paymentConversion';
-import { readShopExchangeRates } from '../features/sales/shopExchangeRates';
+import { fetchShopExchangeRates, readShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { copyTextToClipboard, formatSaleCopyLine } from '../features/sales/salesClipboard';
 import { useCartStore } from '../store/cartStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -71,13 +71,16 @@ export default function SellPage() {
   const [calculatorRateDraft, setCalculatorRateDraft] = useState('');
   const [calculatorRateEditor, setCalculatorRateEditor] = useState('');
   const [paymentCurrency, setPaymentCurrency] = useState('PHP');
+  const [shopRates, setShopRates] = useState(readShopExchangeRates);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 640px)');
     const onChange = () => setCalculatorMobile(media.matches);
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, []);
-  const shopRates = readShopExchangeRates();
+  useEffect(() => {
+    fetchShopExchangeRates().then(setShopRates).catch(() => {});
+  }, []);
   const calculatorAmount = Number(calculatorPhp) || 0;
   const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
   const calculatorUsd = convertPhpPaymentAmount(calculatorAmount, 'USD', calculatorRates.usd);
@@ -99,11 +102,17 @@ export default function SellPage() {
     setCalculatorRateEditor('');
   };
   const openCalculator = () => {
-    const rates = readShopExchangeRates();
+    const rates = shopRates;
     setCalculatorRates({ krw: rates.krw, usd: rates.usd });
     setCalculatorRateDraft('');
     setCalculatorRateEditor('');
     setCalculatorOpen(true);
+    fetchShopExchangeRates()
+      .then((latest) => {
+        setShopRates(latest);
+        setCalculatorRates({ krw: latest.krw, usd: latest.usd });
+      })
+      .catch(() => {});
   };
   const pressCalculatorKey = (key) => {
     if (key === 'C') return setCalculatorPhp('');

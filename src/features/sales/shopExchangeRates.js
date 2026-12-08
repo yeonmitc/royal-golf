@@ -1,3 +1,5 @@
+import { sbRpc, sbSelect } from '../../db/supabaseRest';
+
 const STORAGE_KEY = 'royal_shop_exchange_rates_v1';
 
 function phpPerUsd(value) {
@@ -21,8 +23,36 @@ export function readShopExchangeRates() {
 }
 
 export function saveShopExchangeRates(rates) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(rates));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rates));
+  } catch {
+    // Shared rates remain usable when browser storage is unavailable.
+  }
   window.dispatchEvent(new Event('shop-exchange-rates-changed'));
+}
+
+export async function fetchShopExchangeRates() {
+  const rows = await sbSelect('shop_exchange_rates', {
+    select: 'krw_per_php,php_per_usd',
+    filters: [{ column: 'id', op: 'eq', value: true }],
+    limit: 1,
+  });
+  const row = rows?.[0];
+  const krw = Number(row?.krw_per_php);
+  const usd = Number(row?.php_per_usd);
+  if (!(krw > 0 && usd > 0)) throw new Error('Shop exchange rates are unavailable.');
+  const next = { ...readShopExchangeRates(), krw, usd };
+  saveShopExchangeRates(next);
+  return next;
+}
+
+export async function updateShopExchangeRates(krw, usd, password) {
+  await sbRpc('set_shop_exchange_rates', {
+    p_krw_per_php: krw,
+    p_php_per_usd: usd,
+    p_password: password,
+  });
+  return fetchShopExchangeRates();
 }
 
 export async function fetchReferenceExchangeRates() {
