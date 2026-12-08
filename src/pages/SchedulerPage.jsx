@@ -17,19 +17,23 @@ export default function SchedulerPage() {
   const [shopRates, setShopRates] = useState(readShopExchangeRates);
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError, setRateError] = useState('');
-  const refreshReferenceRates = async () => {
-    if (rateLoading) return;
+  const refreshReferenceRates = useCallback(async () => {
     setRateLoading(true);
     setRateError('');
     try {
       const reference = await fetchReferenceExchangeRates();
+      const saved = readShopExchangeRates();
+      saveShopExchangeRates({ ...saved, reference });
       setShopRates((current) => ({ ...current, reference }));
     } catch {
       setRateError('기준 환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.');
     } finally {
       setRateLoading(false);
     }
-  };
+  }, []);
+  useEffect(() => {
+    if (isAdmin) refreshReferenceRates();
+  }, [isAdmin, refreshReferenceRates]);
   const saveRates = () => {
     const krw = Number(shopRates.krw);
     const usd = Number(shopRates.usd);
@@ -2151,8 +2155,8 @@ export default function SchedulerPage() {
             <Button type="button" variant="outline" size="sm" onClick={refreshReferenceRates} loading={rateLoading} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
               기준 환율 새로고침
             </Button>
-            <Input label={shopRates.reference ? `Shop KRW / PHP · 기준 ${shopRates.reference.krw}` : 'Shop KRW / PHP'} type="number" min="0.000001" step="any" value={shopRates.krw} onChange={(e) => setShopRates((current) => ({ ...current, krw: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
-            <Input label={shopRates.reference ? `Shop PHP / USD · 기준 ${Number(shopRates.reference.usd).toFixed(2)}` : 'Shop PHP / USD'} type="number" min="0.000001" step="any" value={shopRates.usd} onChange={(e) => setShopRates((current) => ({ ...current, usd: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
+            <Input label={shopRates.reference ? `Shop KRW / PHP · 기준 ${Number(shopRates.reference.krw).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : 'Shop KRW / PHP · 기준 환율 없음'} type="number" min="0.000001" step="any" value={shopRates.krw} onChange={(e) => setShopRates((current) => ({ ...current, krw: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
+            <Input label={shopRates.reference ? `Shop PHP / USD · 기준 ${Number(shopRates.reference.usd).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : 'Shop PHP / USD · 기준 환율 없음'} type="number" min="0.000001" step="any" value={shopRates.usd} onChange={(e) => setShopRates((current) => ({ ...current, usd: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
             {shopRates.reference && (
               <Button type="button" variant="outline" size="sm" onClick={() => setShopRates((current) => ({ ...current, krw: current.reference.krw, usd: current.reference.usd }))} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
                 기준 환율 적용
