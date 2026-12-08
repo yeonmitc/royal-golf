@@ -17,14 +17,19 @@ export default function SchedulerPage() {
   const [shopRates, setShopRates] = useState(readShopExchangeRates);
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError, setRateError] = useState('');
-  const refreshReferenceRates = useCallback(async () => {
+  const refreshReferenceRates = useCallback(async (fillEmptyShopRates = false) => {
     setRateLoading(true);
     setRateError('');
     try {
       const reference = await fetchReferenceExchangeRates();
       const saved = readShopExchangeRates();
       saveShopExchangeRates({ ...saved, reference });
-      setShopRates((current) => ({ ...current, reference }));
+      setShopRates((current) => ({
+        ...current,
+        reference,
+        krw: fillEmptyShopRates ? current.krw || reference.krw : current.krw,
+        usd: fillEmptyShopRates ? current.usd || reference.usd : current.usd,
+      }));
     } catch {
       setRateError('기준 환율을 가져오지 못했습니다. 인터넷 연결을 확인해 주세요.');
     } finally {
@@ -32,8 +37,8 @@ export default function SchedulerPage() {
     }
   }, []);
   useEffect(() => {
-    if (isAdmin) refreshReferenceRates();
-  }, [isAdmin, refreshReferenceRates]);
+    refreshReferenceRates(true);
+  }, [refreshReferenceRates]);
   const saveRates = () => {
     const krw = Number(shopRates.krw);
     const usd = Number(shopRates.usd);
@@ -2057,13 +2062,10 @@ export default function SchedulerPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 }}>
             <div className="page-title">Scheduler</div>
-            {!isAdmin && (shopRates.krw || shopRates.usd) && (
-              <span className="text-sm" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
-                Shop 환율 · 1 PHP = {shopRates.krw ? Number(shopRates.krw).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'} KRW · 1 USD = {shopRates.usd ? Number(shopRates.usd).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'} PHP
-              </span>
-            )}
           </div>
-          <div className="page-subtitle">{isAdmin ? 'Admin: drag & drop' : 'Staff: view only'}</div>
+          <div className="page-subtitle">
+            {isAdmin ? 'Admin: drag & drop' : `USD: ${shopRates.usd ? Number(shopRates.usd).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'} · KRW: ${shopRates.krw ? Number(shopRates.krw).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'}`}
+          </div>
         </div>
         <div className="page-actions">
           <button
@@ -2152,7 +2154,7 @@ export default function SchedulerPage() {
         <section className="page-card" style={{ marginBottom: 16, padding: 16 }}>
           <div style={{ fontWeight: 800, color: 'var(--gold-soft)' }}>SHOP EXCHANGE RATES</div>
           <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10, marginTop: 12, minWidth: 0 }}>
-            <Button type="button" variant="outline" size="sm" onClick={refreshReferenceRates} loading={rateLoading} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
+            <Button type="button" variant="outline" size="sm" onClick={() => refreshReferenceRates()} loading={rateLoading} style={{ width: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' }}>
               기준 환율 새로고침
             </Button>
             <Input label={shopRates.reference ? `Shop KRW / PHP · 기준 ${Number(shopRates.reference.krw).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : 'Shop KRW / PHP · 기준 환율 없음'} type="number" min="0.000001" step="any" value={shopRates.krw} onChange={(e) => setShopRates((current) => ({ ...current, krw: e.target.value }))} containerStyle={{ flex: '1 1 180px', minWidth: 0 }} />
