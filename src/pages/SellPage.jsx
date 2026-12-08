@@ -89,9 +89,9 @@ function saveCalculatorRate(currency, rate) {
   }
 }
 
-export default function SellPage() {
+export default function SellPage({ calculatorRoute = false }) {
   const [code, setCode] = useState('');
-  const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(calculatorRoute);
   const [calculatorMobile, setCalculatorMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [calculatorPhp, setCalculatorPhp] = useState('');
   const [calculatorRates, setCalculatorRates] = useState(readCalculatorRates);
@@ -100,14 +100,20 @@ export default function SellPage() {
   const [paymentCurrency, setPaymentCurrency] = useState('PHP');
   const [shopRates, setShopRates] = useState(readShopExchangeRates);
   useEffect(() => {
+    setCalculatorOpen(calculatorRoute);
+  }, [calculatorRoute]);
+  useEffect(() => {
     const media = window.matchMedia('(max-width: 640px)');
     const onChange = () => setCalculatorMobile(media.matches);
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, []);
   useEffect(() => {
-    if (isBrowserOnline()) fetchShopExchangeRates().then(setShopRates).catch(() => {});
-  }, []);
+    if (isBrowserOnline()) fetchShopExchangeRates().then((rates) => {
+      setShopRates(rates);
+      if (calculatorRoute) setCalculatorRates(readCalculatorRates(rates));
+    }).catch(() => {});
+  }, [calculatorRoute]);
   const calculatorAmount = Number(calculatorPhp) || 0;
   const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
   const calculatorUsd = convertPhpPaymentAmount(calculatorAmount, 'USD', calculatorRates.usd);
@@ -921,7 +927,7 @@ export default function SellPage() {
       </div>
       <Modal
         open={calculatorOpen}
-        onClose={() => setCalculatorOpen(false)}
+        onClose={() => { if (calculatorRoute) navigate('/sell'); else setCalculatorOpen(false); }}
         title="Calculator USD / KRW"
         size="content"
         footer={null}

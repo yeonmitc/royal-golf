@@ -55,7 +55,7 @@ export default function AdminLoginModal({ open, onClose, onSuccess }) {
       }
 
       const expiresAt = Date.now() + DEFAULT_TTL_MIN * 60 * 1000;
-      setSession(expiresAt);
+      setSession(expiresAt, pw);
       onSuccess?.();
       onClose?.();
     } finally {

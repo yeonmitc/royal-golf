@@ -7,27 +7,6 @@ function nowMs() {
   return Date.now();
 }
 
-function loadSession() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { isAdmin: false, expiresAt: 0 };
-    const parsed = JSON.parse(raw);
-    const expiresAt = Number(parsed?.expiresAt || 0);
-    if (!expiresAt || expiresAt <= nowMs()) return { isAdmin: false, expiresAt: 0 };
-    return { isAdmin: true, expiresAt };
-  } catch {
-    return { isAdmin: false, expiresAt: 0 };
-  }
-}
-
-function saveSession(expiresAt) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ expiresAt }));
-  } catch {
-    // ignore
-  }
-}
-
 function clearSession() {
   try {
     localStorage.removeItem(STORAGE_KEY);
@@ -37,36 +16,38 @@ function clearSession() {
 }
 
 export const useAdminStore = create((set, get) => ({
-  ...loadSession(),
+  isAdmin: false,
+  expiresAt: 0,
+  adminPassword: '',
 
   // UI state
   loginModalOpen: false,
   openLoginModal: () => set({ loginModalOpen: true }),
   closeLoginModal: () => set({ loginModalOpen: false }),
 
-  setSession: (expiresAt) => {
+  setSession: (expiresAt, password) => {
     const exp = Number(expiresAt || 0);
-    if (!exp || exp <= nowMs()) {
+    if (!exp || exp <= nowMs() || !password) {
       clearSession();
-      set({ isAdmin: false, expiresAt: 0 });
+      set({ isAdmin: false, expiresAt: 0, adminPassword: '' });
       return;
     }
-    saveSession(exp);
-    set({ isAdmin: true, expiresAt: exp });
+    clearSession();
+    set({ isAdmin: true, expiresAt: exp, adminPassword: password });
   },
 
   logout: () => {
     clearSession();
-    set({ isAdmin: false, expiresAt: 0, loginModalOpen: false });
+    set({ isAdmin: false, expiresAt: 0, adminPassword: '', loginModalOpen: false });
   },
 
   // true/false only, and auto-expire
   isAuthorized: () => {
-    const { isAdmin, expiresAt } = get();
-    if (!isAdmin) return false;
+    const { isAdmin, expiresAt, adminPassword } = get();
+    if (!isAdmin || !adminPassword) return false;
     if (!expiresAt || expiresAt <= nowMs()) {
       clearSession();
-      set({ isAdmin: false, expiresAt: 0 });
+      set({ isAdmin: false, expiresAt: 0, adminPassword: '' });
       return false;
     }
     return true;

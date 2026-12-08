@@ -24,6 +24,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/sell" element={<SellPage />} />
+        <Route path="/cal" element={<SellPage calculatorRoute />} />
         <Route path="/inventory" element={<InventoryPage />} />
         <Route path="/sales" element={<SalesHistoryPage />} />
         <Route
