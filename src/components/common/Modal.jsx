@@ -19,6 +19,7 @@ export default function Modal({
   hideCloseButton = false,
   closeOnOverlayClick = false,
   fullScreen = false,
+  autoFocusFirst = true,
 }) {
   const overlayRef = useRef(null);
   const containerRef = useRef(null);
@@ -73,7 +74,7 @@ export default function Modal({
     document.addEventListener('keydown', onKeyDown);
 
     // 초기 포커스
-    setTimeout(() => {
+    if (autoFocusFirst) setTimeout(() => {
       const root = containerRef.current;
       if (!root) return;
       const inputFirst = root.querySelector(
@@ -89,7 +90,7 @@ export default function Modal({
       document.body.style.overflow = prevOverflow || '';
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, autoFocusFirst]);
 
   if (!open) return null;
 

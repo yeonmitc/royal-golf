@@ -888,17 +888,17 @@ export default function SellPage() {
         size="content"
         footer={null}
         closeOnOverlayClick
-        contentStyle={calculatorMobile ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : undefined}
+        autoFocusFirst={!calculatorMobile}
         containerStyle={calculatorMobile
-          ? { width: '100vw', height: '100dvh', maxWidth: '100vw', maxHeight: '100dvh', borderRadius: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }
+          ? { width: '90vw', maxWidth: 360, maxHeight: '90dvh', overflow: 'hidden' }
           : { width: 360, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto' }}
       >
-        <div style={{ display: 'grid', gap: calculatorMobile ? 8 : 12, flex: calculatorMobile ? 1 : undefined, minHeight: 0, gridTemplateRows: calculatorMobile ? 'auto auto minmax(0, 1fr)' : undefined }}>
+        <div style={{ display: 'grid', gap: 12 }}>
           <Input
             label="PHP"
-            type="text"
+            type={calculatorMobile ? 'number' : 'text'}
             inputMode="decimal"
-            value={formatCalculatorInput(calculatorPhp)}
+            value={calculatorMobile ? calculatorPhp : formatCalculatorInput(calculatorPhp)}
             onChange={(e) => {
               const next = e.target.value.replace(/,/g, '');
               if (/^\d{0,9}(?:\.\d{0,2})?$/.test(next)) setCalculatorPhp(next);
@@ -909,11 +909,11 @@ export default function SellPage() {
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
               <button type="button" onClick={() => toggleCalculatorRateEditor('krw')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'krw'}>
                 <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>KRW · 환율 수정</span>
-                <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{calculatorKrw == null ? '환율 미설정' : `₩${calculatorKrw.toLocaleString('en-US')}`}</strong>
+                {calculatorKrw != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`₩${calculatorKrw.toLocaleString('en-US')}`}</strong>}
               </button>
               {calculatorRateEditor === 'krw' && (
                 <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
-                  <Input label="1 PHP = KRW" type="text" inputMode="decimal" value={formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('krw'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
+                  <Input label="1 PHP = KRW" type={calculatorMobile ? 'number' : 'text'} inputMode="decimal" value={calculatorMobile ? calculatorRateDraft : formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('krw'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
                   <Button type="button" variant="primary" size="sm" icon="check" aria-label="KRW 환율 적용" onClick={() => applyCalculatorRate('krw')} style={{ width: 32, height: 32, minWidth: 32, padding: 0 }} />
                 </div>
               )}
@@ -921,23 +921,23 @@ export default function SellPage() {
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
               <button type="button" onClick={() => toggleCalculatorRateEditor('usd')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'usd'}>
                 <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>USD · 환율 수정</span>
-                <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{calculatorUsd == null ? '환율 미설정' : `$${calculatorUsd.toLocaleString('en-US')}`}</strong>
+                {calculatorUsd != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`$${calculatorUsd.toLocaleString('en-US')}`}</strong>}
               </button>
               {calculatorRateEditor === 'usd' && (
                 <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
-                  <Input label="1 USD = PHP" type="text" inputMode="decimal" value={formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('usd'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
+                  <Input label="1 USD = PHP" type={calculatorMobile ? 'number' : 'text'} inputMode="decimal" value={calculatorMobile ? calculatorRateDraft : formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('usd'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
                   <Button type="button" variant="primary" size="sm" icon="check" aria-label="USD 환율 적용" onClick={() => applyCalculatorRate('usd')} style={{ width: 32, height: 32, minWidth: 32, padding: 0 }} />
                 </div>
               )}
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gridTemplateRows: 'repeat(4, minmax(0, 1fr))', gap: 4, minHeight: 0 }}>
+          {!calculatorMobile && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gridTemplateRows: 'repeat(4, minmax(0, 1fr))', gap: 4, minHeight: 0 }}>
             {['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', '⌫'].map((key) => (
               <Button key={key} type="button" variant={key === 'C' || key === '⌫' ? 'outline' : 'primary'} size="md" onClick={() => pressCalculatorKey(key)} style={{ width: '100%', height: calculatorMobile ? '100%' : 44, minHeight: 0, borderRadius: 4, boxShadow: 'none', transform: 'none' }}>
                 {key}
               </Button>
             ))}
-          </div>
+          </div>}
         </div>
       </Modal>
       <Modal
