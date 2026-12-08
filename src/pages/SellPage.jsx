@@ -436,7 +436,7 @@ export default function SellPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="page-title">Sell</div>
-            <Button type="button" variant="outline" size="sm" icon="calculator" aria-label="PHP 환율 계산기" title="PHP 환율 계산기" onClick={openCalculator} />
+            <Button type="button" variant="outline" size="sm" icon="calculator" aria-label="Calculator USD / KRW" title="Calculator USD / KRW" onClick={openCalculator} />
           </div>
           <div className="page-subtitle">scan for sale product</div>
         </div>
@@ -893,7 +893,7 @@ export default function SellPage() {
       <Modal
         open={calculatorOpen}
         onClose={() => setCalculatorOpen(false)}
-        title="환율 계산기"
+        title="Calculator USD / KRW"
         size="content"
         footer={null}
         closeOnOverlayClick
@@ -917,7 +917,7 @@ export default function SellPage() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
               <button type="button" onClick={() => toggleCalculatorRateEditor('krw')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'krw'}>
-                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>KRW · 환율 수정</span>
+                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>KRW 원</span>
                 {calculatorKrw != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`₩${calculatorKrw.toLocaleString('en-US')}`}</strong>}
               </button>
               {calculatorRateEditor === 'krw' && (
@@ -929,7 +929,7 @@ export default function SellPage() {
             </div>
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
               <button type="button" onClick={() => toggleCalculatorRateEditor('usd')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'usd'}>
-                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>USD · 환율 수정</span>
+                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>USD 달러</span>
                 {calculatorUsd != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`$${calculatorUsd.toLocaleString('en-US')}`}</strong>}
               </button>
               {calculatorRateEditor === 'usd' && (
