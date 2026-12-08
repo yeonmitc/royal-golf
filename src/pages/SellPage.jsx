@@ -712,8 +712,8 @@ export default function SellPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="whitespace-nowrap"
-                    style={{ justifySelf: 'start' }}
+                    className="w-full whitespace-nowrap"
+                    style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
                     onClick={clearCart}
                   >
                     Clear

@@ -853,6 +853,10 @@ export default function SalesTable({
         }}
         title="Edit Sold Time"
         size="content"
+        containerStyle={{
+          width: 'min(440px, calc(100vw - 32px))',
+          boxSizing: 'border-box',
+        }}
         footer={
           <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
             <Button
@@ -880,27 +884,28 @@ export default function SalesTable({
         }
       >
         {timeTarget && (
-          <div style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'grid', gap: 12, width: '100%', minWidth: 0 }}>
             <div style={{ fontSize: 13 }}>
               Code {timeTarget.code} · Size {timeTarget.sizeDisplay} · Qty {timeTarget.qty}
             </div>
-            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 12, marginBottom: 4 }}>Date</div>
                 <DateInput
                   className="input-field date-control-input"
                   value={timeDate}
-                  readOnly
-                  disabled
+                  onChange={(e) => setTimeDate(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 12, marginBottom: 4 }}>Time</div>
                 <input
                   type="time"
                   className="input-field date-control-input"
                   value={timeClock}
                   onChange={(e) => setTimeClock(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
             </div>

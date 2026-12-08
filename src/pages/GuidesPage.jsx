@@ -1,6 +1,6 @@
 // src/pages/GuidesPage.jsx
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { Fragment, useCallback, useMemo, useState } from 'react';
 import Card from '../components/common/Card';
 import DataTable from '../components/common/DataTable';
 import Modal from '../components/common/Modal';
@@ -121,6 +121,7 @@ export default function GuidesPage() {
   const [selectedRankingMonth, setSelectedRankingMonth] = useState(() => String(new Date().getMonth() + 1).padStart(2, '0'));
   const [selectedGuide, setSelectedGuide] = useState(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState(new Set());
+  const [expandedDateKey, setExpandedDateKey] = useState(null);
   const [showConfirm, setShowConfirm] = useState(false);
 
   // Unsettled sale groups for selected guide
@@ -143,6 +144,7 @@ export default function GuidesPage() {
       setShowConfirm(false);
       setSelectedGuide(null);
       setSelectedGroupIds(new Set());
+      setExpandedDateKey(null);
     },
     onError: (e) => {
       console.error(e);
@@ -159,22 +161,37 @@ export default function GuidesPage() {
     queryKey: ['unsettledSalesAmounts', selectedGuide?.guide_id, unsettledGroupIds],
     enabled: !!selectedGuide && unsettledGroupIds.length > 0,
     queryFn: async () => {
-      const rows = [];
-      for (let index = 0; index < unsettledGroupIds.length; index += 100) {
-        const ids = unsettledGroupIds.slice(index, index + 100);
+      const sales = [];
+      for (let i = 0; i < unsettledGroupIds.length; i += 100) {
+        const ids = unsettledGroupIds.slice(i, i + 100);
         const inValue = `(${ids.map((id) => `"${id}"`).join(',')})`;
         for (let offset = 0; ; offset += 1000) {
           const page = await sbSelect('sales', {
-            select: 'sale_group_id,price,qty,refunded_at,free_gift',
+            select: 'sale_group_id,code,price,qty,refunded_at,free_gift',
             filters: [{ column: 'sale_group_id', op: 'in', value: inValue }],
             limit: 1000,
             offset,
           });
-          rows.push(...(page || []));
+          sales.push(...(page || []));
           if (!page || page.length < 1000) break;
         }
       }
-      return rows;
+      const codes = [...new Set(sales.map((sale) => String(sale.code || '').trim()).filter(Boolean))];
+      const products = [];
+      for (let i = 0; i < codes.length; i += 100) {
+        const escapedCodes = codes.slice(i, i + 100).map((code) => `"${code.replace(/"/g, '\\"')}"`);
+        const page = await sbSelect('products', {
+          select: 'code,name',
+          filters: [{ column: 'code', op: 'in', value: `(${escapedCodes.join(',')})` }],
+        });
+        products.push(...(page || []));
+      }
+      const names = new Map(products.map((product) => [product.code, product.name]));
+      return sales.map((sale) => ({
+        ...sale,
+        product_name: names.get(sale.code) || '',
+        sales_amount: (Number(sale.price) || 0) * (Number(sale.qty) || 0),
+      }));
     },
   });
 
@@ -182,10 +199,27 @@ export default function GuidesPage() {
   const groupedDates = useMemo(() => {
     const map = {};
     const salesByGroup = {};
+    const productsByGroup = {};
     unsettledSaleRows.forEach((sale) => {
       if (sale.refunded_at || sale.free_gift) return;
       salesByGroup[sale.sale_group_id] = (salesByGroup[sale.sale_group_id] || 0)
-        + (Number(sale.price) || 0) * (Number(sale.qty) || 0);
+        + (Number(sale.sales_amount) || 0);
+      const code = String(sale.code || '').trim();
+      if (!code) return;
+      if (!productsByGroup[sale.sale_group_id]) {
+        productsByGroup[sale.sale_group_id] = {};
+      }
+      const product = productsByGroup[sale.sale_group_id][code] || {
+        code,
+        name: sale.product_name || '',
+        qty: 0,
+        amount: 0,
+        commission: 0,
+      };
+      product.qty += Number(sale.qty) || 0;
+      product.amount += Number(sale.sales_amount) || 0;
+      if (!product.name && sale.product_name) product.name = sale.product_name;
+      productsByGroup[sale.sale_group_id][code] = product;
     });
     groups.forEach((g) => {
       const dateKey = g.sold_at ? String(g.sold_at).match(/\d{4}-\d{2}-\d{2}/)?.[0] || 'unknown' : 'unknown';
@@ -196,8 +230,32 @@ export default function GuidesPage() {
       map[dateKey].commission += Number(g.guide_commission) || 0;
       map[dateKey].itemCount += Number(g.item_count) || 0;
       map[dateKey].groupIds.push(g.sale_group_id);
+      Object.values(productsByGroup[g.sale_group_id] || {}).forEach((product) => {
+        const groupSales = salesByGroup[g.sale_group_id] || 0;
+        const productCommission = groupSales > 0
+          ? (Number(g.guide_commission) || 0) * product.amount / groupSales
+          : 0;
+        map[dateKey].productsByCode ||= {};
+        const current = map[dateKey].productsByCode[product.code] || {
+          ...product,
+          qty: 0,
+          amount: 0,
+          commission: 0,
+        };
+        current.qty += product.qty;
+        current.amount += product.amount;
+        current.commission += productCommission;
+        if (!current.name && product.name) current.name = product.name;
+        map[dateKey].productsByCode[product.code] = current;
+      });
     });
-    return Object.values(map).sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    return Object.values(map)
+      .map((date) => ({
+        ...date,
+        products: Object.values(date.productsByCode || {})
+          .sort((a, b) => a.code.localeCompare(b.code)),
+      }))
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
   }, [groups, unsettledSaleRows]);
 
   const selectedItems = useMemo(
@@ -239,12 +297,14 @@ export default function GuidesPage() {
   const handleOpenSettle = useCallback((guide) => {
     setSelectedGuide(guide);
     setSelectedGroupIds(new Set());
+    setExpandedDateKey(null);
     setShowConfirm(false);
   }, []);
 
   const handleClose = useCallback(() => {
     setSelectedGuide(null);
     setSelectedGroupIds(new Set());
+    setExpandedDateKey(null);
     setShowConfirm(false);
   }, []);
 
@@ -576,14 +636,17 @@ export default function GuidesPage() {
                       {groupedDates.map((d) => {
                         const checked = selectedGroupIds.has(d.dateKey);
                         return (
-                          <tr
-                            key={d.dateKey}
-                            style={{
+                          <Fragment key={d.dateKey}>
+                            <tr
+                              style={{
                               borderBottom: '1px solid var(--border-soft)',
                               background: checked ? 'rgba(212,175,55,0.06)' : 'transparent',
                               cursor: 'pointer',
                             }}
-                            onClick={() => handleToggle(d.dateKey)}
+                            onClick={() => {
+                              handleToggle(d.dateKey);
+                              setExpandedDateKey((current) => current === d.dateKey ? null : d.dateKey);
+                            }}
                           >
                             <td style={{ padding: '8px 6px', textAlign: 'center' }}>
                               <input
@@ -612,7 +675,62 @@ export default function GuidesPage() {
                             <td style={{ padding: '8px 6px', textAlign: 'right' }}>
                               {d.itemCount}
                             </td>
-                          </tr>
+                            </tr>
+                            {expandedDateKey === d.dateKey && (
+                              <tr key={`${d.dateKey}-products`}>
+                                <td
+                                  colSpan={5}
+                                  style={{
+                                    padding: '8px 10px 12px',
+                                    borderBottom: '1px solid var(--border-soft)',
+                                    background: 'rgba(212,175,55,0.035)',
+                                  }}
+                                >
+                                  <div style={{ overflowX: 'auto' }}>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                                      <thead>
+                                        <tr style={{ borderBottom: '1px solid var(--border-soft)' }}>
+                                          <th style={{ padding: '7px 6px', textAlign: 'left' }}>상품코드</th>
+                                          <th style={{ padding: '7px 6px', textAlign: 'left' }}>제품명</th>
+                                          <th style={{ padding: '7px 6px', textAlign: 'right' }}>수량</th>
+                                          <th style={{ padding: '7px 6px', textAlign: 'right' }}>판매금액</th>
+                                          <th style={{ padding: '7px 6px', textAlign: 'right' }}>커미션</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {d.products.map(({ code, name, qty, amount, commission }) => (
+                                          <tr key={code} style={{ borderBottom: '1px solid var(--border-soft)' }}>
+                                            <td style={{ padding: '7px 6px', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
+                                              {code}
+                                            </td>
+                                            <td style={{ padding: '7px 6px', minWidth: 100 }}>
+                                              {name || '-'}
+                                            </td>
+                                            <td style={{ padding: '7px 6px', textAlign: 'right' }}>
+                                              {qty.toLocaleString('en-US')}
+                                            </td>
+                                            <td style={{ padding: '7px 6px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                              {amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                            </td>
+                                            <td style={{ padding: '7px 6px', textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                              {(Math.floor(commission / 10) * 10).toLocaleString('en-US')}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                        {d.products.length === 0 && (
+                                          <tr>
+                                            <td colSpan={5} style={{ padding: '10px 6px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                              표시할 상품이 없습니다.
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
