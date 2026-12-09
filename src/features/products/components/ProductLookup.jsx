@@ -911,16 +911,23 @@ export default function ProductLookup({
               {String(prod.colorCode || '').toUpperCase() === 'MX' && !edit && (
                 <div style={{ marginTop: 20 }}>
                   {!colorSettingOpen ? (
-                    <>
-                      <Button variant="outline" size="sm" onClick={() => setColorSettingOpen(true)}>Color Setting</Button>
-                      {(prod.mixColors || []).length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                        {prod.mixColors.map((color) => (
-                          <span key={color} style={{ padding: '5px 10px', borderRadius: 999, border: '1px solid var(--gold-soft)', color: 'var(--gold-soft)', fontSize: 12, fontWeight: 700 }}>
-                            {color}
-                          </span>
-                        ))}
-                      </div>}
-                    </>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Colors</div>
+                        {(prod.mixColors || []).length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                            {prod.mixColors.map((color) => (
+                              <span key={color} style={{ padding: '5px 10px', borderRadius: 999, border: '1px solid var(--gold-soft)', color: 'var(--gold-soft)', fontSize: 12, fontWeight: 700 }}>
+                                {color}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <Button variant="outline" size="sm" onClick={() => setColorSettingOpen(true)} style={{ minWidth: 156 }}>
+                        Color Setting
+                      </Button>
+                    </div>
                   ) : (
                     <div>
                       <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gold-soft)', marginBottom: 7 }}>
