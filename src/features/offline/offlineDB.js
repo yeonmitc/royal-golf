@@ -160,6 +160,8 @@ export async function replaceCachedProducts(rows, updatedAtIso) {
       free_gift: Boolean(r.free_gift ?? false),
       brand: r.brand ?? null,
       color: r.color ?? null,
+      photo_path: r.photo_path ?? null,
+      photo_updated_at: r.photo_updated_at ?? null,
       sizes_json: r.sizes_json ?? null,
       updated_at: stamp,
     }));

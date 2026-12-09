@@ -8,25 +8,27 @@
  *   - Logo SVG (same-origin)
  *   - /royal-golf/ base path root
  *
- * WHAT IS NEVER CACHED:
+ * WHAT IS NOT CACHED AUTOMATICALLY:
  *   - Supabase API responses (*.supabase.co or any REST/RPC calls)
- *   - Product images
+ *   - Product images (saved only by the Save Photos button)
  *   - Admin dynamic data
  *   - Product/inventory server data (handled by IndexedDB cache)
  *
  * STRATEGY:
  *   - Navigation requests (SPA): network-first, fallback to cached index.html
  *   - Static assets (same-origin JS/CSS/images): cache-first
- *   - Cross-origin requests: pass-through (never cached)
+ *   - Saved product photos: cache-first by versioned URL
+ *   - Other cross-origin requests: pass-through
  *   - Supabase API: pass-through (never cached)
  *
  * CACHE VERSIONING:
  *   - Bump CACHE version on each deployment
- *   - Old caches are cleaned up on activate
+ *   - Old app shell caches are cleaned up on activate; saved photos are kept
  */
 
-const CACHE_VERSION = 'v8'; // <-- bump this on each production release
+const CACHE_VERSION = 'v9'; // <-- bump this on each production release
 const CACHE_NAME = `royal-shop-shell-${CACHE_VERSION}`;
+const PHOTO_CACHE_NAME = 'royal-shop-product-photos-v1';
 
 const BASE = (() => {
   try {
@@ -59,7 +61,7 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((k) => k !== CACHE_NAME)
+          .filter((k) => k !== CACHE_NAME && k !== PHOTO_CACHE_NAME)
           .map((k) => caches.delete(k))
       );
       await self.clients.claim();
@@ -79,7 +81,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // NEVER cache cross-origin requests (Supabase API, external CDNs, images)
+  // Saved public product photos are available offline by their versioned URL.
+  if (url.pathname.includes('/storage/v1/object/public/product-photos/')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(PHOTO_CACHE_NAME);
+      const saved = await cache.match(req, { ignoreVary: true });
+      if (saved) return saved;
+      return fetch(req);
+    })());
+    return;
+  }
+
+  // NEVER cache other cross-origin requests (Supabase API, external CDNs)
   if (url.origin !== self.location.origin) return;
 
   // NEVER cache API-like requests (rest/v1, rpc, supabase)

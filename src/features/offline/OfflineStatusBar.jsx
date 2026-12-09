@@ -19,6 +19,7 @@ import {
   countUnsyncedOfflineAttendance,
   countUnsyncedOfflineChecklist,
 } from './offlineDB';
+import { saveProductPhotos } from './photoCache';
 
 const STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const STALE_WARN_MS = 12 * 60 * 60 * 1000; // 12 hours (offline warning threshold)
@@ -49,6 +50,8 @@ export default function OfflineStatusBar() {
   const [syncStatus, setSyncStatus] = useState('unknown');
   const [cachedCount, setCachedCount] = useState(0);
   const [syncingProducts, setSyncingProducts] = useState(false);
+  const [savingPhotos, setSavingPhotos] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState(null);
   const [syncingSales, setSyncingSales] = useState(false);
   const [syncingChecks, setSyncingChecks] = useState(false);
   const [syncingMisc, setSyncingMisc] = useState(false);
@@ -202,6 +205,24 @@ export default function OfflineStatusBar() {
       showToast('Data could not be updated. Previously saved data will continue to be used.');
     } finally {
       setSyncingProducts(false);
+    }
+  };
+
+  const handleSavePhotos = async () => {
+    if (!online || savingPhotos || syncingProducts) return;
+    setSavingPhotos(true);
+    setPhotoProgress(null);
+    try {
+      const result = await saveProductPhotos(setPhotoProgress);
+      await refreshCounts();
+      showToast(result.failed
+        ? `Saved ${result.saved + result.skipped} of ${result.total} photos. ${result.failed} failed; try again.`
+        : `${result.total} photos are saved in this browser for offline use.`);
+    } catch (error) {
+      console.error('[OfflineStatusBar] save photos failed:', error);
+      showToast('Photos could not be saved. Check your connection and try again.');
+    } finally {
+      setSavingPhotos(false);
     }
   };
 
@@ -528,7 +549,7 @@ export default function OfflineStatusBar() {
       <button
         type="button"
         onClick={handleRefreshProducts}
-        disabled={!online || syncingProducts}
+        disabled={!online || syncingProducts || savingPhotos}
         style={{
           padding: '4px 12px',
           borderRadius: 999,
@@ -543,6 +564,27 @@ export default function OfflineStatusBar() {
         title="Refresh product and sales data from server"
       >
         {syncingProducts ? 'Refreshing...' : 'Refresh Data'}
+      </button>
+      <button
+        type="button"
+        onClick={handleSavePhotos}
+        disabled={!online || syncingProducts || savingPhotos}
+        style={{
+          padding: '4px 12px',
+          borderRadius: 999,
+          border: '1px solid var(--border-soft)',
+          background: '#141420',
+          color: !online || syncingProducts || savingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
+          cursor: !online || syncingProducts || savingPhotos ? 'not-allowed' : 'pointer',
+          fontSize: 12,
+          fontWeight: 600,
+          whiteSpace: 'nowrap',
+        }}
+        title="Save all product photos in this browser for offline use"
+      >
+        {savingPhotos && photoProgress
+          ? `Saving Photos ${photoProgress.done}/${photoProgress.total}`
+          : savingPhotos ? 'Saving Photos...' : 'Save Photos'}
       </button>
     </div>
   );
