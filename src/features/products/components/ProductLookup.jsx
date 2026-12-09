@@ -311,6 +311,8 @@ export default function ProductLookup({
   }
 
   async function handlePhotoDelete() {
+    if (isPhotoDelPending || isPhotoUpPending || !prod?.photoPath) return;
+    if (!window.confirm(`Delete photo for ${prod.code}?`)) return;
     try {
       const c = String(code || '').trim();
       await deletePhoto(c);
@@ -709,16 +711,16 @@ export default function ProductLookup({
                   >
                     {isPhotoUpPending ? 'Uploading...' : (prod.photoPath ? 'Change Photo' : 'Upload Photo')}
                   </Button>
-                  {prod.photoPath && isAdmin && (
+                  {prod.photoPath && (
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled
+                      disabled={isPending}
                       onClick={handlePhotoDelete}
-                      title="Photo deletion requires a separate Storage permission"
-                      style={{ color: '#ef4444', borderColor: '#ef4444', flex: '0 0 auto', whiteSpace: 'nowrap' }}
+                      title="Delete product photo"
+                      style={{ color: '#ef4444', borderColor: '#ef4444', flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}
                     >
-                      Delete Photo
+                      {isPhotoDelPending ? 'Deleting...' : 'Delete Photo'}
                     </Button>
                   )}
                 </div>

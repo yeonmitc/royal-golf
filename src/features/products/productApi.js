@@ -1028,7 +1028,6 @@ export async function uploadProductPhoto(code, file) {
  * 상품 사진 삭제 (Storage + DB)
  */
 export async function deleteProductPhoto(code) {
-  requireAdminOrThrow();
   const c = String(code).trim();
 
   // 1. 현재 photo_path 조회

@@ -179,6 +179,7 @@ export default function CheckStockPage() {
 
   // Error Modal State
   const [errorModalOpen, setErrorModalOpen] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState(null);
   const [editingError, setEditingError] = useState(null); // { code, memo }
   const [errorReason, setErrorReason] = useState('missing_cnt');
   const [errorSizeCounts, setErrorSizeCounts] = useState({});
@@ -1401,28 +1402,30 @@ export default function CheckStockPage() {
                 return (
                   <tr
                     key={item.code}
-                    className={isChecked ? 'bg-[rgba(34,197,94,0.10)]' : ''}
+                    className={`stock-check-row ${isChecked ? 'bg-[rgba(34,197,94,0.10)]' : ''}`}
                     style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}
                   >
                     <td className="font-mono text-[13px] font-medium pr-2 pl-2 whitespace-nowrap py-[6px]">
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <img
-                          src={thumbUrl}
-                          alt=""
-                          style={{
-                            width: 50,
-                            height: 50,
-                            borderRadius: 3,
-                            objectFit: 'cover',
-                            flexShrink: 0,
-                          }}
-                          loading="lazy"
-                          onError={(e) => {
-                            if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
-                              e.currentTarget.src = fallbackUrl;
-                            }
-                          }}
-                        />
+                        <button
+                          type="button"
+                          className="stock-check-photo-button"
+                          aria-label={`View photo for ${item.code}`}
+                          onClick={() => setPhotoPreview(item)}
+                          style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          <img
+                            src={thumbUrl}
+                            alt=""
+                            style={{ width: 50, height: 50, borderRadius: 3, objectFit: 'cover', display: 'block' }}
+                            loading="lazy"
+                            onError={(e) => {
+                              if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
+                                e.currentTarget.src = fallbackUrl;
+                              }
+                            }}
+                          />
+                        </button>
                         <StockCodeCell
                           item={item}
                           isError={isError}
@@ -1483,6 +1486,31 @@ export default function CheckStockPage() {
           </table>
         </div>
       )}
+
+      <Modal
+        open={!!photoPreview}
+        title={photoPreview?.code || 'Product Photo'}
+        onClose={() => setPhotoPreview(null)}
+        closeOnOverlayClick
+        size="content"
+        containerStyle={{ width: 'min(390px, calc(100vw - 24px))' }}
+      >
+        {photoPreview && (
+          <img
+            src={photoPreview.photoPath
+              ? getPhotoPublicUrl(photoPreview.photoPath, photoPreview.photoUpdatedAt)
+              : `${import.meta.env.BASE_URL}placeholder.webp`}
+            alt={`${photoPreview.code} product`}
+            style={{ display: 'block', width: '100%', height: 'auto', maxWidth: 350, maxHeight: 'min(500px, calc(80dvh - 80px))', objectFit: 'contain', margin: '0 auto' }}
+            onError={(e) => {
+              const fallbackUrl = `${import.meta.env.BASE_URL}placeholder.webp`;
+              if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
+                e.currentTarget.src = fallbackUrl;
+              }
+            }}
+          />
+        )}
+      </Modal>
 
       {/* Error Memo Modal */}
       <Modal
