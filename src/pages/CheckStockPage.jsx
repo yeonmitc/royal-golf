@@ -3,6 +3,7 @@ import Button from '../components/common/Button';
 import { CalendarIcon } from '../components/common/Icons';
 import Modal from '../components/common/Modal';
 import { useToast } from '../context/ToastContext';
+import { getPhotoPublicUrl } from '../db/supabaseRest';
 import codePartsSeed from '../db/seed/seed-code-parts.json';
 import {
   useBatchUpdateInventoryStatusMutation,
@@ -1392,6 +1393,10 @@ export default function CheckStockPage() {
                   .filter((s) => s.stockQty > 0)
                   .map((s) => `${s.size}(${s.stockQty})`)
                   .join(', ');
+                const fallbackUrl = `${import.meta.env.BASE_URL}placeholder.webp`;
+                const thumbUrl = item.photoPath
+                  ? getPhotoPublicUrl(item.photoPath.replace(/[^/]+$/, 'thumb.webp'), item.photoUpdatedAt)
+                  : fallbackUrl;
 
                 return (
                   <tr
@@ -1399,15 +1404,34 @@ export default function CheckStockPage() {
                     className={isChecked ? 'bg-[rgba(34,197,94,0.10)]' : ''}
                     style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}
                   >
-                    <td className="font-mono text-[13px] font-medium pr-2 pl-2 align-top border-l border-r border-white/10 whitespace-nowrap py-[6px]">
-                      <StockCodeCell
-                        item={item}
-                        isError={isError}
-                        isSold={isSold}
-                        setEditingError={setEditingError}
-                        setErrorModalOpen={setErrorModalOpen}
-                        showToast={showToast}
-                      />
+                    <td className="font-mono text-[13px] font-medium pr-2 pl-2 whitespace-nowrap py-[6px]">
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <img
+                          src={thumbUrl}
+                          alt=""
+                          style={{
+                            width: 50,
+                            height: 50,
+                            borderRadius: 3,
+                            objectFit: 'cover',
+                            flexShrink: 0,
+                          }}
+                          loading="lazy"
+                          onError={(e) => {
+                            if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
+                              e.currentTarget.src = fallbackUrl;
+                            }
+                          }}
+                        />
+                        <StockCodeCell
+                          item={item}
+                          isError={isError}
+                          isSold={isSold}
+                          setEditingError={setEditingError}
+                          setErrorModalOpen={setErrorModalOpen}
+                          showToast={showToast}
+                        />
+                      </div>
                     </td>
                     <td className="text-[12px] text-gray-300 dark:text-gray-400 align-top pl-2 py-[6px]">
                       {availableSizes || 'No Stock'}
