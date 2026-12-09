@@ -751,3 +751,48 @@ main[data-scroll-root='main'] {
 .no-scrollbar::-webkit-scrollbar {
   display: none; /* Chrome, Safari, Opera */
 }
+
+.scan-result-container {
+  container-type: inline-size;
+}
+
+.scan-result-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.scan-result-photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 350 / 500;
+  object-fit: contain;
+  border-radius: 8px;
+  align-self: start;
+}
+
+.scan-result-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scan-result-inventory {
+  margin-top: auto;
+}
+
+.scan-result-no-photo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (max-width: 620px) {
+  .scan-result-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scan-result-photo {
+    width: min(100%, 350px);
+    justify-self: center;
+  }
+}

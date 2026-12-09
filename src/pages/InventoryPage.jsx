@@ -263,33 +263,12 @@ export default function InventoryPage() {
         open={modalOpen}
         title="Product Detail"
         size="content"
+        containerStyle={{ width: '900px', maxWidth: '95vw', maxHeight: '92vh' }}
         onClose={() => {
           setModalOpen(false);
           setEditMode(false);
         }}
-        footer={
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Button
-              variant={editMode ? 'primary' : 'outline'}
-              size="sm"
-              onClick={() => {
-                if (editMode) {
-                  // If we are currently in edit mode, just toggle off (no auth needed to stop editing)
-                  setEditMode(false);
-                } else {
-                  // To enter edit mode, require admin auth
-                  if (!isAdmin) {
-                    openLoginModal();
-                    return;
-                  }
-                  setEditMode(true);
-                }
-              }}
-            >
-              {editMode ? 'Done Editing' : 'Edit'}
-            </Button>
-          </div>
-        }
+        footer={null}
       >
         <ProductLookup
           code={modalCode}
@@ -297,6 +276,15 @@ export default function InventoryPage() {
           autoEdit={false}
           showEditToggle={false}
           editMode={editMode}
+          onEditToggle={() => {
+            if (editMode) {
+              setEditMode(false);
+            } else if (!isAdmin) {
+              openLoginModal();
+            } else {
+              setEditMode(true);
+            }
+          }}
           codeInputReadOnly={true}
           onSaved={() => {
             showToast('Product updated.');

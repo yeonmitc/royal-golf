@@ -9,7 +9,6 @@ import DataTable from '../components/common/DataTable';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
 import { useToast } from '../context/ToastContext';
-import codePartsSeed from '../db/seed/seed-code-parts.json';
 import { getGuides } from '../features/guides/guideApi';
 import {
   getGuideSelectOptions,
@@ -25,6 +24,7 @@ import {
 } from '../features/guides/guideSelectOptions';
 import { useProductInventoryList } from '../features/products/productHooks';
 import ProductScanResult from '../features/products/components/ProductScanResult';
+import { hasFixedWhiteSaleColor } from '../features/products/mixColorRules';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
 import { convertPhpPaymentAmount } from '../features/sales/paymentConversion';
 import { fetchShopExchangeRates, readShopExchangeRates } from '../features/sales/shopExchangeRates';
@@ -49,11 +49,15 @@ function calculateGuidePrice(price, { isPeter, isMrMoon, isKakaoFriend, isNowtra
   return amount;
 }
 
-function hasMixColorRequiringChange(items) {
-  return items.some((item) =>
-    !['GA-OT-EX-MX-02', 'GA-GC-RT-BK-01'].includes(String(item.code || '').trim()) &&
-    String(item.color || '').trim().toLowerCase() === 'mix'
-  );
+function hasMixColorRequiringChange(items, products = []) {
+  const colorsByCode = new Map(products.map((product) => [product.code, product.mixColors || []]));
+  return items.some((item) => {
+    if (hasFixedWhiteSaleColor(item.code)) return false;
+    if (String(item.code || '').trim().split('-')[3]?.toUpperCase() !== 'MX') return false;
+    const selected = String(item.color || '').trim();
+    const allowed = colorsByCode.get(item.code) || [];
+    return !selected || !allowed.includes(selected);
+  });
 }
 
 function formatCalculatorInput(value) {
@@ -168,10 +172,14 @@ export default function SellPage({ calculatorRoute = false }) {
   });
 
   const cartItems = useCartStore((s) => s.items);
+  const setItemColor = useCartStore((s) => s.setItemColor);
+  useEffect(() => {
+    cartItems.filter((item) => hasFixedWhiteSaleColor(item.code) && item.color !== 'White')
+      .forEach((item) => setItemColor(item.code, item.size, 'White'));
+  }, [cartItems, setItemColor]);
   const clearCart = useCartStore((s) => s.clearCart);
   const totalQty = useCartStore((s) => s.totalQty);
   const togglePromo = useCartStore((s) => s.togglePromo);
-  const setItemColor = useCartStore((s) => s.setItemColor);
   const removeItem = useCartStore((s) => s.removeItem);
   const setQty = useCartStore((s) => s.setQty);
   const setRentalInfo = useCartStore((s) => s.setRentalInfo);
@@ -267,18 +275,19 @@ export default function SellPage({ calculatorRoute = false }) {
       paymentCurrency,
       selectedRate
     ) || 0), 0);
-  const hasUnchangedMixColor = hasMixColorRequiringChange(cartItems);
+  const hasUnchangedMixColor = hasMixColorRequiringChange(cartItems, inventoryList);
 
   const { mutateAsync: checkoutCart, isPending: isCheckoutPending } = useCheckoutCartMutation();
 
   const handleCheckout = async () => {
     if (isCheckoutPending) return;
-    const currentItems = useCartStore.getState().items;
+    const currentItems = useCartStore.getState().items.map((item) =>
+      hasFixedWhiteSaleColor(item.code) ? { ...item, color: 'White' } : item);
     const currentGuideId = useCartStore.getState().guideId;
     const currentLocalGuideName = useCartStore.getState().localGuideName;
     if (currentItems.length === 0) return;
-    if (hasMixColorRequiringChange(currentItems)) {
-      showToast('change mix color to other');
+    if (hasMixColorRequiringChange(currentItems, inventoryList)) {
+      showToast('Check color');
       return;
     }
 
@@ -677,31 +686,7 @@ export default function SellPage({ calculatorRoute = false }) {
                         </div>
                       ),
                       size: item.sizeDisplay || formatSizeDisplay(item.code, item.size),
-                      color: (
-                        <select
-                          className="select-gold"
-                          value={item.color || ''}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            setItemColor(item.code, item.size, e.target.value);
-                          }}
-                          style={{
-                            width: '100%',
-                            maxWidth: 160,
-                            padding: '6px 8px',
-                            borderRadius: 8,
-                            fontSize: 12,
-                          }}
-                        >
-                          <option value="">Select</option>
-                          {(codePartsSeed.color || []).map((c) => (
-                            <option key={c.code} value={String(c.label || '').trim()}>
-                              {String(c.label || '').trim()}
-                            </option>
-                          ))}
-                        </select>
-                      ),
+                      color: item.color || (String(item.code || '').split('-')[3]?.toUpperCase() === 'MX' ? 'Check color' : '—'),
                       qty: (() => {
                         const codeKey = String(item.code || '').trim();
                         const sizeKey = String(item.size || 'Free').trim() || 'Free';
@@ -906,12 +891,12 @@ export default function SellPage({ calculatorRoute = false }) {
                         Do not close this page while the sale is being saved.
                       </div>
                     )}
+                    {hasUnchangedMixColor && <div role="alert" style={{ color: '#ef4444', fontWeight: 700, fontSize: 12 }}>Check color</div>}
                     <Button
                       type="button"
                       variant="primary"
                       size="sm"
-                      disabled={isCheckoutPending}
-                      aria-disabled={hasUnchangedMixColor || isCheckoutPending}
+                      disabled={hasUnchangedMixColor || isCheckoutPending}
                       className="w-full whitespace-nowrap"
                       style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', transform: hasUnchangedMixColor ? 'none' : undefined }}
                       onClick={handleCheckout}

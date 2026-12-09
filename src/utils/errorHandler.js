@@ -84,6 +84,13 @@ export function normalizeAppError(error, { code, fallbackMessage = 'Unexpected e
   let appCode = code || (`${classification}_ERROR`);
   const message = extractMessage(error, fallbackMessage);
 
+  // Photo-specific codes from imageUtils.js
+  const msgUpper = String(error?.message || '').toUpperCase();
+  if (msgUpper.startsWith('PHOTO_')) {
+    appCode = msgUpper;
+    return { type: 'error', code: appCode, rawCode: rawCode || 'PHOTO_ERROR', message };
+  }
+
   // Auto-upgrade appCode for DB constraint violations to avoid misleading labels
   const msgLower = String(error?.message || '').toLowerCase();
   if (msgLower.includes('violates foreign key') || rawCode === '23503') {

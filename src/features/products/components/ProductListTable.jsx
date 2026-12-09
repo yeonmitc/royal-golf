@@ -9,6 +9,7 @@ import codePartsSeed from '../../../db/seed/seed-code-parts.json';
 import { useAdminStore } from '../../../store/adminStore';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
 import { useDeleteProductMutation } from '../productHooks';
+import { getPhotoPublicUrl } from '../../../db/supabaseRest';
 
 /**
  * 전체 상품 + 재고 리스트 테이블
@@ -157,17 +158,43 @@ export default function ProductListTable({
 
     const isOutOfStock = displayTotalStock <= 0;
 
+    const thumbUrl = p.photoPath
+      ? getPhotoPublicUrl(p.photoPath.replace(/[^/]+$/, 'thumb.webp'), p.photoUpdatedAt)
+      : null;
+    const fallbackUrl = `${import.meta.env.BASE_URL}placeholder.webp`;
+
     return {
       id: p.code,
       style: isOutOfStock ? { color: '#ef4444' } : undefined,
       code: (
-        <span
-          className={`underline decoration-dotted underline-offset-2 ${
-            isOutOfStock ? 'text-[#ef4444]' : 'text-[var(--gold-soft)]'
-          }`}
-        >
-          {p.code}
-        </span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {!isOutOfStock && (
+            <img
+              src={thumbUrl || fallbackUrl}
+              alt=""
+              style={{
+                width: 50,
+                height: 50,
+                borderRadius: 3,
+                objectFit: 'cover',
+                flexShrink: 0,
+              }}
+              loading="lazy"
+              onError={(e) => {
+                if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
+                  e.currentTarget.src = fallbackUrl;
+                }
+              }}
+            />
+          )}
+          <span
+            className={`underline decoration-dotted underline-offset-2 ${
+              isOutOfStock ? 'text-[#ef4444]' : 'text-[var(--gold-soft)]'
+            }`}
+          >
+            {p.code}
+          </span>
+        </div>
       ),
       name: p.nameKo && p.nameKo.trim() ? p.nameKo : fallbackName || '-',
       totalStock: displayTotalStock,
@@ -179,19 +206,21 @@ export default function ProductListTable({
               .join(', ')
           : '-',
       manage: (
-        <Button
-          variant="danger"
-          size="sm"
-          icon="trash"
-          iconSize={14}
-          disabled={isDeleting}
-          onClick={(e) => {
-            e.stopPropagation();
-            handleDelete(p.code);
-          }}
-          className="icon-only"
-          style={{ width: 28, height: 28, padding: 0 }}
-        />
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Button
+            variant="danger"
+            size="sm"
+            icon="trash"
+            iconSize={14}
+            disabled={isDeleting}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDelete(p.code);
+            }}
+            className="icon-only"
+            style={{ width: 28, height: 28, padding: 0 }}
+          />
+        </div>
       ),
     };
   });

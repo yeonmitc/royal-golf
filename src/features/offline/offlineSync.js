@@ -40,7 +40,7 @@ export async function syncProductsToCache({ onInfo, force: _force = false } = {}
       // Also fetch inventories sizes with stock for offline display.
       const [products, inventories] = await Promise.all([
         sbSelect('products', {
-          select: 'code,name,sale_price,free_gift,no',
+          select: 'code,name,sale_price,free_gift,no,mix_colors,photo_path,photo_updated_at',
           limit: 5000,
         }),
         sbSelect('inventories', {
@@ -59,6 +59,9 @@ export async function syncProductsToCache({ onInfo, force: _force = false } = {}
           name: String(p.name || '').trim(),
           sale_price: Number(p.sale_price ?? 0) || 0,
           free_gift: Boolean(p.free_gift ?? false),
+          mix_colors: Array.isArray(p.mix_colors) ? p.mix_colors : [],
+          photo_path: p.photo_path ?? null,
+          photo_updated_at: p.photo_updated_at ?? null,
           brand: null,
           color: null,
           sizes_json: inv ? JSON.stringify(inv) : null,

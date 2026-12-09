@@ -1,10 +1,11 @@
 // src/features/products/productApi.js
 import db from '../../db/dexieClient';
-import { sbDelete, sbInsert, sbSelect, sbUpdate, sbRpc } from '../../db/supabaseRest';
+import { sbDelete, sbInsert, sbSelect, sbUpdate, sbRpc, getPhotoPublicUrl, uploadPhotoBlob, deletePhotoBlob } from '../../db/supabaseRest';
 import { requireAdminOrThrow } from '../../utils/admin';
 import codePartsSeed from '../../db/seed/seed-code-parts.json';
 import { getSizeOptionsByCode } from '../../utils/sizeMapper';
 import { buildOfflineInventoryList } from '../offline/offlineDB';
+import { processDetailPhoto, generateThumbnail, validatePhotoFile } from '../../utils/imageUtils';
 
 const SIZE_ORDER = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '7XL', '8XL', 'Free'];
 
@@ -151,6 +152,7 @@ function normalizeProductRow(r) {
     typeCode: r.typeCode ?? r.type_code ?? parsed.typeCode,
     brandCode: r.brandCode ?? r.brand_code ?? parsed.brandCode,
     colorCode: r.colorCode ?? r.color_code ?? parsed.colorCode,
+    mixColors: Array.isArray(r.mixColors ?? r.mix_colors) ? (r.mixColors ?? r.mix_colors) : [],
     modelNo: r.modelNo ?? r.model_no ?? parsed.modelNo,
     priceCny: Number(r.priceCny ?? r.price_cny ?? r.cprice ?? 0) || 0, // cprice alias
     cprice: Number(r.cprice ?? r.priceCny ?? r.price_cny ?? 0) || 0,
@@ -164,6 +166,8 @@ function normalizeProductRow(r) {
     freeGift: Boolean(r.freeGift ?? r.free_gift ?? false),
     archived: Boolean(r.archived ?? r.is_archived ?? false),
     archivedAt: r.archivedAt ?? r.archived_at ?? null,
+    photoPath: r.photoPath ?? r.photo_path ?? null,
+    photoUpdatedAt: r.photoUpdatedAt ?? r.photo_updated_at ?? null,
   };
 }
 
@@ -207,6 +211,7 @@ function toDbProductRow(payload) {
   if (hasOwn(payload, 'p1price')) out.p1price = Number(payload?.p1price ?? 0) || 0;
   if (hasOwn(payload, 'p2price')) out.p2price = Number(payload?.p2price ?? 0) || 0;
   if (hasOwn(payload, 'p3price')) out.p3price = Number(payload?.p3price ?? 0) || 0;
+  if (hasOwn(payload, 'mixColors')) out.mix_colors = payload.mixColors;
   return out;
 }
 
@@ -265,6 +270,9 @@ export async function getProductByCode(code) {
           name: cached.name,
           sale_price: cached.sale_price,
           free_gift: Boolean(cached.free_gift ?? false),
+          mix_colors: cached.mix_colors ?? [],
+          photo_path: cached.photo_path ?? null,
+          photo_updated_at: cached.photo_updated_at ?? null,
         });
       }
       const legacy = await db.products.get(c);
@@ -293,6 +301,9 @@ export async function getProductByCode(code) {
           name: cached.name,
           sale_price: cached.sale_price,
           free_gift: Boolean(cached.free_gift ?? false),
+          mix_colors: cached.mix_colors ?? [],
+          photo_path: cached.photo_path ?? null,
+          photo_updated_at: cached.photo_updated_at ?? null,
         });
       } catch {
         // Legacy fallback on old Dexie products table (if any).
@@ -408,7 +419,7 @@ export async function getProductInventoryList() {
   try {
     const [productsRaw, inventoriesRaw, errorStocksRaw] = await Promise.all([
       sbSelect('products', {
-        select: 'code,name,sale_price,free_gift,no,kprice',
+        select: 'code,name,sale_price,free_gift,no,kprice,photo_path,photo_updated_at,mix_colors',
         order: { column: 'code', ascending: true },
       }),
       sbSelect('inventories', {
@@ -489,6 +500,8 @@ export async function getProductInventoryList() {
         freeGift: false,
         archived: false,
         archivedAt: null,
+        photoPath: null,
+        photoUpdatedAt: null,
         sizes: invRow ? inventoriesRowToInventoryList(code, invRow) : [],
         check_status: 'error',
         check_updated_at: invRow?.check_updated_at || null,
@@ -860,6 +873,7 @@ export async function upsertProduct(payload) {
   if (row.p1price !== undefined) values.p1price = row.p1price;
   if (row.p2price !== undefined) values.p2price = row.p2price;
   if (row.p3price !== undefined) values.p3price = row.p3price;
+  if (row.mix_colors !== undefined) values.mix_colors = row.mix_colors;
 
   const existing = await sbSelect('products', {
     select: 'code',
@@ -886,6 +900,20 @@ export async function upsertProduct(payload) {
   return code;
 }
 
+export async function updateProductMixColors({ code, colors }) {
+  const productCode = String(code || '').trim().toUpperCase();
+  const selected = Array.isArray(colors) ? colors.map((color) => String(color).trim()) : [];
+  if (!productCode || productCode.split('-')[3] !== 'MX') throw new Error('Mix product required.');
+  if (selected.length < 2 || selected.length > 7 || selected.some((color) => !color || color.toLowerCase() === 'mix') || new Set(selected).size !== selected.length) {
+    throw new Error('Select 2 to 7 different colors.');
+  }
+  const updated = await sbUpdate('products', { mix_colors: selected }, {
+    filters: [{ column: 'code', op: 'eq', value: productCode }],
+  });
+  if (!Array.isArray(updated) || updated.length !== 1) throw new Error('Color settings were not saved.');
+  return productCode;
+}
+
 /**
  * 상품 삭제
  * - products + inventory 모두 제거
@@ -895,6 +923,14 @@ export async function deleteProduct(code) {
   requireAdminOrThrow();
   if (!code) return;
   const c = String(code).trim();
+
+  // Read photo paths before deleting the row; clean up Storage only after the DB delete succeeds.
+  const productRow = await sbSelect('products', {
+    select: 'photo_path',
+    filters: [{ column: 'code', op: 'eq', value: c }],
+    limit: 1,
+  });
+  const photoPath = productRow?.[0]?.photo_path || null;
   await sbDelete('erro_stock', {
     filters: [{ column: 'code', op: 'eq', value: c }],
     returning: 'minimal',
@@ -924,6 +960,108 @@ export async function deleteProduct(code) {
   if (Array.isArray(stillThere) && stillThere.length > 0) {
     throw new Error('DELETE_NOT_APPLIED');
   }
+  if (photoPath) {
+    await Promise.allSettled([
+      deletePhotoBlob(photoPath),
+      deletePhotoBlob(photoPath.replace(/[^/]+$/, 'thumb.webp')),
+      deletePhotoBlob(c + '/detail.jpg'),
+      deletePhotoBlob(c + '/detail.png'),
+    ]);
+  }
+}
+
+/* ───────────────────────────────────────────────────────
+ *  상품 사진 업로드 / 삭제 / URL
+ * ─────────────────────────────────────────────────────── */
+
+/**
+ * 상품 사진 업로드 + DB 갱신
+ * - 파일을 350x500px / max 100KB 로 가공 후 Storage에 업로드
+ * - products.photo_path, photo_updated_at 갱신
+ * - data URL (미리보기용) 반환
+ *
+ * @param {string} code - 상품 코드
+ * @param {File} file  - 원본 이미지 파일
+ * @returns {Promise<{objectPath: string, publicUrl: string, dataUrl: string}>}
+ */
+export async function uploadProductPhoto(code, file) {
+  validatePhotoFile(file);
+
+  const c = String(code).trim();
+
+  // 1. 이미지 가공 (350x500, max 100KB)
+  const { blob, dataUrl } = await processDetailPhoto(file);
+
+  // 2. 썸네일 생성 (30x30, ≤2KB)
+  const { blob: thumbBlob } = await generateThumbnail(dataUrl);
+
+  // 3. Storage 업로드 (detail + thumb)
+  const objectPath = await uploadPhotoBlob(c, blob, 'detail.webp');
+  const publicUrl = getPhotoPublicUrl(objectPath);
+  await uploadPhotoBlob(c, thumbBlob, 'thumb.webp');
+
+  // 4. DB 갱신
+  const now = new Date().toISOString();
+  // 기존 사진 폴더 정리 (다른 파일명이 있을 수 있으므로)
+  try {
+    await deletePhotoBlob(c + '/detail.jpg');
+    await deletePhotoBlob(c + '/detail.png');
+  } catch { /* 무시 */ }
+
+  const updated = await sbUpdate(
+    'products',
+    {
+      photo_path: objectPath,
+      photo_updated_at: now,
+    },
+    {
+      filters: [{ column: 'code', op: 'eq', value: c }],
+      returning: 'representation',
+    }
+  );
+  if (!Array.isArray(updated) || updated.length !== 1) throw new Error('PHOTO_UPDATE_NOT_APPLIED');
+
+  return { objectPath, publicUrl, dataUrl };
+}
+
+/**
+ * 상품 사진 삭제 (Storage + DB)
+ */
+export async function deleteProductPhoto(code) {
+  requireAdminOrThrow();
+  const c = String(code).trim();
+
+  // 1. 현재 photo_path 조회
+  const rows = await sbSelect('products', {
+    select: 'photo_path',
+    filters: [{ column: 'code', op: 'eq', value: c }],
+    limit: 1,
+  });
+  const photoPath = rows?.[0]?.photo_path || null;
+
+  // 2. Storage에서 삭제
+  if (photoPath) {
+    await deletePhotoBlob(photoPath);
+    await deletePhotoBlob(photoPath.replace(/[^/]+$/, 'thumb.webp'));
+    await Promise.allSettled([
+      deletePhotoBlob(c + '/detail.jpg'),
+      deletePhotoBlob(c + '/detail.png'),
+    ]);
+  }
+
+  // 3. DB 컬럼 초기화
+  const updated = await sbUpdate(
+    'products',
+    {
+      photo_path: null,
+      photo_updated_at: null,
+    },
+    {
+      filters: [{ column: 'code', op: 'eq', value: c }],
+      returning: 'representation',
+    }
+  );
+  if (!Array.isArray(updated) || updated.length !== 1) throw new Error('PHOTO_DELETE_NOT_APPLIED');
 }
 
 /**

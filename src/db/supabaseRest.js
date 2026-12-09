@@ -209,3 +209,77 @@ export async function sbRpc(funcName, params = {}) {
     body: params,
   });
 }
+
+/* ───────────────────────────────────────────────────────
+ *  Storage helpers for product photos
+ * ─────────────────────────────────────────────────────── */
+const PHOTO_BUCKET = 'product-photos';
+
+/**
+ * Construct a public URL for a photo object in Storage.
+ */
+export function getPhotoPublicUrl(objectPath, updatedAt) {
+  if (!objectPath) return null;
+  const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+  const url = `${SUPABASE_URL}/storage/v1/object/public/${PHOTO_BUCKET}/${encodedPath}`;
+  return updatedAt ? `${url}?v=${encodeURIComponent(updatedAt)}` : url;
+}
+
+/**
+ * Upload a photo blob to Storage.
+ * Returns the object path on success.
+ */
+export async function uploadPhotoBlob(code, blob, filename = 'detail.webp') {
+  if (!hasSupabaseConfig()) throw new Error('SUPABASE_CONFIG_MISSING');
+  const objectPath = `${String(code).trim()}/${filename}`;
+  const url = `${SUPABASE_URL}/storage/v1/object/${PHOTO_BUCKET}/${objectPath.split('/').map(encodeURIComponent).join('/')}`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      apikey: SUPABASE_ANON_KEY,
+      'Content-Type': blob.type || 'image/webp',
+      'x-upsert': 'true',
+    },
+    body: blob,
+  });
+
+  if (!res.ok) {
+    let msg = `PHOTO_UPLOAD_${res.status}`;
+    try {
+      const data = await res.json();
+      if (data?.message) msg = String(data.message);
+      else if (data?.error) msg = String(data.error);
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+
+  return objectPath;
+}
+
+/**
+ * Delete a photo from Storage by object path.
+ */
+export async function deletePhotoBlob(objectPath) {
+  if (!objectPath) return;
+  if (!hasSupabaseConfig()) throw new Error('SUPABASE_CONFIG_MISSING');
+  const url = `${SUPABASE_URL}/storage/v1/object/${PHOTO_BUCKET}/${objectPath.split('/').map(encodeURIComponent).join('/')}`;
+
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      apikey: SUPABASE_ANON_KEY,
+    },
+  });
+
+  if (!res.ok && res.status !== 404) {
+    let msg = `PHOTO_DELETE_${res.status}`;
+    try {
+      const data = await res.json();
+      if (data?.message) msg = String(data.message);
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+}

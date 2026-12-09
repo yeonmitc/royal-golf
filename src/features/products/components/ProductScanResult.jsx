@@ -1,11 +1,14 @@
 // src/features/products/components/ProductScanResult.jsx
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Button from '../../../components/common/Button';
+import ColorTileGrid from '../../../components/sales/ColorTileGrid';
 import DataTable from '../../../components/common/DataTable';
 import codePartsSeed from '../../../db/seed/seed-code-parts.json';
 import { useCartStore } from '../../../store/cartStore';
 import { useProductWithInventory } from '../productHooks';
 import { getSizeOptionsByCode, formatSizeDisplay } from '../../../utils/sizeMapper';
+import { getPhotoPublicUrl } from '../../../db/supabaseRest';
+import { hasFixedWhiteSaleColor } from '../mixColorRules';
 
 /**
  * 바코드 스캔 결과 영역
@@ -17,9 +20,14 @@ export default function ProductScanResult({ code }) {
   const normalizedCode = String(code || '').trim();
   const { data, isLoading, fetchStatus, isError, error } = useProductWithInventory(normalizedCode);
   const addItem = useCartStore((s) => s.addItem);
+  const setItemColor = useCartStore((s) => s.setItemColor);
   const cartItems = useCartStore((s) => s.items);
+  const [selectedColor, setSelectedColor] = useState('');
 
   const productCode = String(data?.code || code || '').trim();
+  useEffect(() => {
+    setSelectedColor('');
+  }, [productCode]);
 
   const reservedBySize = useMemo(() => {
     const m = new Map();
@@ -101,6 +109,11 @@ export default function ProductScanResult({ code }) {
     .join(' - ');
 
   const defaultColor = findLabel('color', data.colorCode);
+  const isMix = String(data.colorCode || '').toUpperCase() === 'MX';
+  const sizeRows = getSizeOptionsByCode(data.code).map((opt) => {
+    const inventory = (data.inventory || []).find((row) => String(row.size || 'Free').trim() === opt.key);
+    return { size: opt.key, sizeDisplay: opt.label, stockQty: Number(inventory?.stockQty ?? 0) || 0 };
+  }).filter((row) => row.stockQty > 0);
 
   const handleAddToCart = (sizeRow) => {
     const remaining = getRemainingSizeStock(sizeRow);
@@ -110,15 +123,31 @@ export default function ProductScanResult({ code }) {
       size: sizeRow.size,
       sizeDisplay: formatSizeDisplay(data.code, sizeRow.size),
       nameKo: data.nameKo || derivedName,
-      color: defaultColor,
+      color: hasFixedWhiteSaleColor(data.code) ? 'White' : isMix ? selectedColor : defaultColor,
       unitPricePhp: data.salePricePhp,
       qty: 1,
     });
   };
 
   return (
-    <div className="p-3 border rounded-md bg-white text-xs space-y-2">
-      <div style={{ marginBottom: 12 }}>
+    <div className="p-3 border rounded-md bg-white text-xs scan-result-container">
+      <div className={`scan-result-layout${remainingTotalStock <= 0 ? ' scan-result-no-photo' : ''}`}>
+      {remainingTotalStock > 0 && (
+        <img
+          className="scan-result-photo"
+          src={data.photoPath ? getPhotoPublicUrl(data.photoPath, data.photoUpdatedAt) : `${import.meta.env.BASE_URL}placeholder.webp`}
+          alt={`${data.nameKo || data.code} photo`}
+          width="350"
+          height="500"
+          loading="lazy"
+          onError={(event) => {
+            const fallback = new URL(`${import.meta.env.BASE_URL}placeholder.webp`, window.location.href).href;
+            if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
+          }}
+        />
+      )}
+      <div className="scan-result-details">
+      <div>
         <DataTable
           columns={[
             { key: 'name', header: 'Name' },
@@ -147,7 +176,35 @@ export default function ProductScanResult({ code }) {
         />
       </div>
 
-      <div className="border-t pt-2">
+      {remainingTotalStock > 0 && hasFixedWhiteSaleColor(data.code) && (
+        <div style={{ fontWeight: 700 }}>Color: White</div>
+      )}
+
+      {remainingTotalStock > 0 && isMix && !hasFixedWhiteSaleColor(data.code) && (
+          <div>
+            <div>
+              <div style={{ marginBottom: 5, fontWeight: 700 }}>Color</div>
+              {(data.mixColors || []).length > 0 ? (
+                <ColorTileGrid
+                  colors={data.mixColors.map((color) => ({ code: color, label: color }))}
+                  selectedColors={selectedColor ? [selectedColor] : []}
+                  maxSelections={1}
+                  disableAtMax={false}
+                  compact
+                  onToggle={(color) => {
+                    const nextColor = selectedColor === color ? '' : color;
+                    setSelectedColor(nextColor);
+                    cartItems.filter((item) => item.code === data.code).forEach((item) => {
+                      setItemColor(data.code, item.size, nextColor);
+                    });
+                  }}
+                />
+              ) : <div style={{ color: 'var(--text-muted)' }}>No Mix colors registered.</div>}
+            </div>
+          </div>
+      )}
+
+      <div className="border-t pt-2 scan-result-inventory">
         <div
           style={{
             fontSize: 13,
@@ -160,64 +217,26 @@ export default function ProductScanResult({ code }) {
         >
           Size Inventory
         </div>
-        {(() => {
-          const sizeOpts = getSizeOptionsByCode(data.code);
-          const bySize = new Map(
-            (data.inventory || []).map((r) => [String(r.size || 'Free').trim(), r])
-          );
-          const rowsAll = sizeOpts.map((opt) => {
-            const r = bySize.get(opt.key);
-            return r
-              ? {
-                  code: data.code,
-                  size: r.size || opt.key,
-                  sizeDisplay: opt.label,
-                  stockQty: Number(r.stockQty ?? 0) || 0,
-                }
-              : {
-                  code: data.code,
-                  size: opt.key,
-                  sizeDisplay: opt.label,
-                  stockQty: 0,
-                };
-          });
-          const rows = rowsAll.filter((r) => (r.stockQty ?? 0) > 0);
-          return (
-            <DataTable
-              columns={[
-                { key: 'size', header: 'Size' },
-                {
-                  key: 'stock',
-                  header: 'Stock',
-                  className: 'text-right',
-                  tdClassName: 'text-right',
-                },
-                {
-                  key: 'action',
-                  header: 'Add',
-                  className: 'text-center',
-                  tdClassName: 'text-center',
-                },
-              ]}
-              rows={rows.map((row) => ({
-                id: `${row.code}-${row.size}`,
-                size: row.sizeDisplay || row.size || '-',
-                stock: getRemainingSizeStock(row),
-                action: (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!(getRemainingSizeStock(row) > 0)}
-                    onClick={() => handleAddToCart(row)}
-                  >
-                    + Add
-                  </Button>
-                ),
-              }))}
-              emptyMessage="No inventory."
-            />
-          );
-        })()}
+        <DataTable
+          columns={[
+            { key: 'size', header: 'Size' },
+            { key: 'stock', header: 'Stock', className: 'text-right', tdClassName: 'text-right' },
+            { key: 'action', header: 'Add', className: 'text-center', tdClassName: 'text-center' },
+          ]}
+          rows={sizeRows.map((row) => ({
+            id: `${data.code}-${row.size}`,
+            size: row.sizeDisplay,
+            stock: getRemainingSizeStock(row),
+            action: (
+              <Button variant="outline" size="sm" disabled={getRemainingSizeStock(row) <= 0} onClick={() => handleAddToCart(row)}>
+                + Add
+              </Button>
+            ),
+          }))}
+          emptyMessage="No inventory."
+        />
+      </div>
+      </div>
       </div>
     </div>
   );

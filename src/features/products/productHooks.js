@@ -9,12 +9,15 @@ import {
   renameProductCode,
   searchProducts,
   upsertProduct,
+  updateProductMixColors,
   updateInventoryQuantities,
   updateInventoryStatus,
   batchUpdateInventoryStatus,
   resetAllInventoryStatus,
   upsertErroStock,
   deleteErroStock,
+  uploadProductPhoto,
+  deleteProductPhoto,
 } from './productApi';
 
 /**
@@ -96,6 +99,15 @@ export function useUpsertProductMutation() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
     },
+  });
+}
+
+export function useUpdateProductMixColorsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ['products', 'mix-colors'],
+    mutationFn: updateProductMixColors,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['products'] }),
   });
 }
 
@@ -252,6 +264,38 @@ export function useRenameProductCodeMutation() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['sales'] });
+    },
+  });
+}
+
+/**
+ * 상품 사진 업로드
+ */
+export function useUploadProductPhotoMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ['products', 'uploadPhoto'],
+    mutationFn: ({ code, file }) => uploadProductPhoto(code, file),
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['products', 'withInventory', vars.code] });
+      queryClient.invalidateQueries({ queryKey: ['products', 'detail', vars.code] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+    },
+  });
+}
+
+/**
+ * 상품 사진 삭제
+ */
+export function useDeleteProductPhotoMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ['products', 'deletePhoto'],
+    mutationFn: (code) => deleteProductPhoto(code),
+    onSuccess: (_, code) => {
+      queryClient.invalidateQueries({ queryKey: ['products', 'withInventory', code] });
+      queryClient.invalidateQueries({ queryKey: ['products', 'detail', code] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
     },
   });
 }

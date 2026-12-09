@@ -119,8 +119,10 @@ export default function ColorChangeModal({ isOpen, onClose, saleItem, onSave }) 
                             ? 'radial-gradient(circle at 30% 40%, #5C6647 35%, transparent 36%), radial-gradient(circle at 80% 70%, #302E26 30%, transparent 31%), radial-gradient(circle at 70% 20%, #5C6647 20%, transparent 21%), #C5CBB2'
                             : undefined,
                     backgroundColor:
-                      c.label === 'Black'
-                        ? '#000'
+                      c.label === 'DeepGreen'
+                        ? '#0b1a01'
+                        : c.label === 'Black'
+                          ? '#000'
                         : c.label === 'White'
                           ? '#fff'
                           : c.label === 'Red'

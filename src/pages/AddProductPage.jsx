@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import FormSection from '../components/common/FormSection';
+import ColorTileGrid from '../components/sales/ColorTileGrid';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
 import { useCodeParts } from '../features/codes/codeHooks';
@@ -63,6 +64,8 @@ export default function AddProductPage() {
   const [type, setType] = useState('');
   const [brand, setBrand] = useState('');
   const [color, setColor] = useState('');
+  const [mixColorCount, setMixColorCount] = useState(2);
+  const [mixColors, setMixColors] = useState([]);
   const [serial, setSerial] = useState('01');
   const [productNo, setProductNo] = useState('');
 
@@ -95,6 +98,7 @@ export default function AddProductPage() {
   const colorOptions = allCodeParts
     .filter((p) => p.group === 'color')
     .sort((a, b) => (a.label || '').localeCompare(b.label || ''));
+  const isMix = colorOptions.find((item) => item.code === color)?.label?.toLowerCase() === 'mix' || color === 'MX';
 
   const sizeOptions = useMemo(() => getSizeOptionsByCode(codePreview), [codePreview]);
 
@@ -268,6 +272,10 @@ export default function AddProductPage() {
       showToast('Please enter product name.');
       return;
     }
+    if (isMix && mixColors.length !== mixColorCount) {
+      showToast(`Select ${mixColorCount} Mix colors.`);
+      return;
+    }
 
     const changes = Object.fromEntries(
       Object.entries(sizeInputs).map(([k, v]) => [k, Number(v || 0) || 0])
@@ -278,6 +286,7 @@ export default function AddProductPage() {
       priceCny: Number(priceCny || 0) || 0,
       salePricePhp: Number(effectiveSalePricePhp || 0) || 0,
       qty: totalQty,
+      mixColors: isMix ? mixColors : [],
       kprice: Number(computedKrwPrice || 0) || 0,
       cprice: Number(priceCny || 0) || 0,
       p1price: Number(p1PriceForDb || 0) || 0,
@@ -312,6 +321,7 @@ export default function AddProductPage() {
         }
         return next;
       });
+      setMixColors([]);
 
       await refreshProductNo();
       await recomputeCode({});
@@ -493,6 +503,7 @@ export default function AddProductPage() {
                     value={color}
                     onChange={(e) => {
                       setColor(e.target.value);
+                      setMixColors([]);
                       recomputeCode({ color: e.target.value });
                     }}
                   >
@@ -645,6 +656,40 @@ export default function AddProductPage() {
                   </div>
                 ))}
               </FormSection>
+              {isMix && (
+                <div style={{ marginTop: 12, marginBottom: 12 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-soft)', marginBottom: 7 }}>
+                    Mix colors · {mixColors.length}/{mixColorCount} selected
+                  </div>
+                  <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                    {[2, 3, 4, 5, 6, 7].map((count) => (
+                      <Button
+                        key={count}
+                        type="button"
+                        variant={mixColorCount === count ? 'primary' : 'outline'}
+                        size="sm"
+                        aria-pressed={mixColorCount === count}
+                        onClick={() => {
+                          setMixColorCount(count);
+                          setMixColors((current) => current.slice(0, count));
+                        }}
+                        style={{ minWidth: 38, padding: '4px 10px' }}
+                      >
+                        {count}
+                      </Button>
+                    ))}
+                  </div>
+                  <ColorTileGrid
+                    colors={colorOptions.filter((item) => item.label?.toLowerCase() !== 'mix')}
+                    selectedColors={mixColors}
+                    maxSelections={mixColorCount}
+                    compact
+                    onToggle={(label) => setMixColors((current) => current.includes(label)
+                      ? current.filter((value) => value !== label)
+                      : current.length < mixColorCount ? [...current, label] : current)}
+                  />
+                </div>
+              )}
               <div style={{ flex: 1 }} />
               <div
                 style={{

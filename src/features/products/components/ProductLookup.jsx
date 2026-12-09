@@ -1,19 +1,25 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import BarcodeListener from '../../../components/common/BarcodeListener';
 import Button from '../../../components/common/Button';
+import ColorTileGrid from '../../../components/sales/ColorTileGrid';
 import Input from '../../../components/common/Input';
 import codePartsSeed from '../../../db/seed/seed-code-parts.json';
+import { useCodeParts } from '../../codes/codeHooks';
 import {
   useProductWithInventory,
   useUpdateInventoryMutation,
   useUpsertProductMutation,
+  useUpdateProductMixColorsMutation,
   useRenameProductCodeMutation,
+  useUploadProductPhotoMutation,
+  useDeleteProductPhotoMutation,
 } from '../productHooks';
 import { useToast } from '../../../context/ToastContext';
 import { useAdminStore } from '../../../store/adminStore';
 import { normalizeAppError } from '../../../utils/errorHandler';
 import { validateProductCode, isProductCodeExists } from '../productApi';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
+import { getPhotoPublicUrl } from '../../../db/supabaseRest';
 
 export default function ProductLookup({
   code,
@@ -23,6 +29,7 @@ export default function ProductLookup({
   onSaved,
   codeInputReadOnly = true,
   editMode,
+  onEditToggle,
 }) {
   const { data: prod, refetch } = useProductWithInventory(code);
   const [editLocal, setEditLocal] = useState(Boolean(autoEdit));
@@ -39,6 +46,9 @@ export default function ProductLookup({
   const [editCodeChecking, setEditCodeChecking] = useState(false);
 
   const [localName, setLocalName] = useState('');
+  const [localMixColors, setLocalMixColors] = useState([]);
+  const [localMixColorCount, setLocalMixColorCount] = useState(2);
+  const [colorSettingOpen, setColorSettingOpen] = useState(false);
   const [localPrice, setLocalPrice] = useState('');
   const [localCprice, setLocalCprice] = useState('');
   const [localKprice, setLocalKprice] = useState('');
@@ -47,12 +57,49 @@ export default function ProductLookup({
   const [localP3price, setLocalP3price] = useState('');
 
   const [sizeChanges, setSizeChanges] = useState({});
+  const [photoDragOver, setPhotoDragOver] = useState(false);
+  const [showAdminPricing, setShowAdminPricing] = useState(false);
+  const { data: allCodeParts = [] } = useCodeParts();
+  const mixColorOptions = allCodeParts.filter((part) => part.group === 'color' && String(part.label || '').toLowerCase() !== 'mix');
+
+  useEffect(() => {
+    if (!edit) setShowAdminPricing(false);
+  }, [edit]);
+
+  useEffect(() => {
+    if (!edit) {
+      const savedColors = Array.isArray(prod?.mixColors) ? prod.mixColors : [];
+      setLocalMixColors(savedColors);
+      setLocalMixColorCount(Math.max(2, Math.min(7, savedColors.length || 2)));
+    }
+  }, [edit, prod]);
 
   const { mutateAsync: updateInv, isPending: isInvPending } = useUpdateInventoryMutation();
   const { mutateAsync: upsertProd, isPending: isProdPending } = useUpsertProductMutation();
+  const { mutateAsync: updateMixColors, isPending: isColorPending } = useUpdateProductMixColorsMutation();
   const { mutateAsync: renameCode, isPending: isRenamePending } = useRenameProductCodeMutation();
+  const { mutateAsync: uploadPhoto, isPending: isPhotoUpPending } = useUploadProductPhotoMutation();
+  const { mutateAsync: deletePhoto, isPending: isPhotoDelPending } = useDeleteProductPhotoMutation();
 
-  const isPending = isInvPending || isProdPending || isRenamePending || editCodeChecking;
+  const isPending = isInvPending || isProdPending || isRenamePending || isPhotoUpPending || isPhotoDelPending || editCodeChecking;
+
+  async function saveColorSettings() {
+    if (isColorPending) return;
+    if (localMixColors.length !== localMixColorCount) {
+      showToast(`Select ${localMixColorCount} Mix colors.`);
+      return;
+    }
+    try {
+      await updateMixColors({ code: prod.code, colors: localMixColors });
+      await refetch();
+      setColorSettingOpen(false);
+      showToast('Color settings saved.');
+    } catch (error) {
+      showToastTyped(normalizeAppError(error, { code: 'PRODUCT_UPDATE_FAILED', fallbackMessage: 'Color settings could not be saved.' }));
+    }
+  }
+
+  const photoInputRef = useRef(null);
 
   useEffect(() => {
     const c = String(code || '')
@@ -66,6 +113,8 @@ export default function ProductLookup({
   useEffect(() => {
     if (prod) {
       setLocalName(prod.nameKo || '');
+      setLocalMixColors(Array.isArray(prod.mixColors) ? prod.mixColors : []);
+      setLocalMixColorCount(Math.max(2, Math.min(7, prod.mixColors?.length || 2)));
       setLocalPrice(prod.salePricePhp ?? 0);
       setLocalCprice(prod.cprice ?? prod.priceCny ?? 0);
       setLocalKprice(prod.kprice ?? 0);
@@ -74,6 +123,8 @@ export default function ProductLookup({
       setLocalP3price(prod.p3price ?? 0);
     } else {
       setLocalName('');
+      setLocalMixColors([]);
+      setLocalMixColorCount(2);
       setLocalPrice('');
       setLocalCprice('');
       setLocalKprice('');
@@ -205,16 +256,21 @@ export default function ProductLookup({
     try {
       const trimmedCode = String(code).trim().toUpperCase();
 
+      const newName = localName.trim();
+      const newPrice = Number(localPrice) || 0;
+      if (String(prod?.colorCode || '').toUpperCase() === 'MX' && (localMixColors.length !== localMixColorCount || new Set(localMixColors).size !== localMixColors.length)) {
+        showToast(`Select ${localMixColorCount} Mix colors.`);
+        return;
+      }
+
       if (Object.keys(sizeChanges).length > 0) {
         await updateInv({ code: trimmedCode, changes: sizeChanges });
       }
 
-      const newName = localName.trim();
-      const newPrice = Number(localPrice) || 0;
-
       await upsertProd({
         code: trimmedCode,
         nameKo: newName,
+        ...(String(prod?.colorCode || '').toUpperCase() === 'MX' ? { mixColors: localMixColors } : {}),
         salePricePhp: newPrice,
         cprice: Number(localCprice || 0),
         kprice: Number(localKprice || 0),
@@ -239,6 +295,92 @@ export default function ProductLookup({
     }
   }
 
+  async function handlePhotoUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const c = String(code || '').trim();
+      await uploadPhoto({ code: c, file });
+      showToast('Photo uploaded.');
+      await refetch();
+    } catch (err) {
+      showToastTyped(normalizeAppError(err, { code: 'PHOTO_UPLOAD_FAILED', fallbackMessage: 'Photo upload failed.' }));
+    }
+    // Reset input so same file can be re-uploaded
+    if (photoInputRef.current) photoInputRef.current.value = '';
+  }
+
+  async function handlePhotoDelete() {
+    try {
+      const c = String(code || '').trim();
+      await deletePhoto(c);
+      showToast('Photo deleted.');
+      await refetch();
+    } catch (err) {
+      showToastTyped(normalizeAppError(err, { code: 'PHOTO_DELETE_FAILED', fallbackMessage: 'Photo delete failed.' }));
+    }
+  }
+
+  function handlePhotoDragOver(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPhotoDragOver(true);
+  }
+
+  function handlePhotoDragLeave(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPhotoDragOver(false);
+  }
+
+  function renderProductMetadata() {
+    if (!prod) return null;
+    const findLabel = (group, value) => {
+      const arr = codePartsSeed[group] || [];
+      return (arr.find((item) => item.code === (value || ''))?.label || '-').trim();
+    };
+    const fields = [
+      ['Category', findLabel('category', prod.categoryCode)],
+      ['Kind', findLabel('gender', prod.genderCode)],
+      ['Type', findLabel('type', prod.typeCode)],
+      ['Brand', findLabel('brand', prod.brandCode)],
+      ['Color', findLabel('color', prod.colorCode)],
+      ['Number', prod.modelNo || String(prod.code || '').split('-').pop()],
+      ['DB No', prod.no],
+    ];
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '5px 12px', fontSize: 10, lineHeight: 1.4 }}>
+        {fields.map(([label, value]) => (
+          <span key={label}>
+            <strong style={{ color: 'var(--text-main)' }}>{label}</strong>{' '}
+            <strong style={{ color: 'var(--gold-soft)' }}>{value}</strong>
+          </span>
+        ))}
+        {String(prod.colorCode || '').toUpperCase() === 'MX' && (
+          <span><strong style={{ color: 'var(--text-main)' }}>Mix colors</strong>{' '}
+            <strong style={{ color: 'var(--gold-soft)' }}>{prod.mixColors?.join(', ') || 'Not set'}</strong>
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  async function handlePhotoDrop(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPhotoDragOver(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    try {
+      const c = String(code || '').trim();
+      await uploadPhoto({ code: c, file });
+      showToast('Photo uploaded.');
+      await refetch();
+    } catch (err) {
+      showToastTyped(normalizeAppError(err, { code: 'PHOTO_UPLOAD_FAILED', fallbackMessage: 'Photo upload failed.' }));
+    }
+  }
+
   return (
     <div>
       <BarcodeListener onCode={handleMainCodeChange} enabled={!codeInputReadOnly} />
@@ -256,7 +398,7 @@ export default function ProductLookup({
         {/* Left card: lookup + metadata */}
         <section
           className="page-card"
-          style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}
+          style={{ width: 290, maxWidth: '100%', flexShrink: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}
         >
           <div className="mb-4">
             <div
@@ -301,15 +443,15 @@ export default function ProductLookup({
                   }}
                   style={{
                     width: '100%',
-                    minHeight: 56,
-                    padding: '12px 16px',
+                    minHeight: 42,
+                    padding: '8px 12px',
                     border: '1.5px solid var(--gold-soft)',
                     borderRadius: 10,
                     backgroundColor: 'rgba(var(--gold-rgb, 212, 175, 55), 0.05)',
                     color: 'var(--gold-soft)',
-                    fontSize: 18,
+                    fontSize: 12,
                     fontWeight: 800,
-                    letterSpacing: '0.08em',
+                    letterSpacing: '0.04em',
                     textAlign: 'center',
                     fontFamily: 'monospace',
                     wordBreak: 'break-all',
@@ -340,7 +482,7 @@ export default function ProductLookup({
             </div>
           </div>
 
-          {prod && isAdmin && !editCodeOpen && (
+          {prod && isAdmin && !editCodeOpen && !codeInputReadOnly && (
             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
               <Button
                 variant="outline"
@@ -471,71 +613,116 @@ export default function ProductLookup({
 
           {prod && (
             <>
-              {(() => {
-                const findLabel = (group, code) => {
-                  const arr = codePartsSeed[group] || [];
-                  return (arr.find((i) => i.code === (code || ''))?.label || '-').trim();
-                };
-                const serial =
-                  prod.modelNo ||
-                  String(prod.code || '')
-                    .split('-')
-                    .pop();
-                return (
-                  <div
-                    className="text-sm"
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 16,
-                      alignItems: 'baseline',
-                      justifyContent: 'center',
-                      textAlign: 'center',
-                      marginTop: 8,
-                      marginBottom: 10,
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  margin: '0 0 8px',
+                }}
+                onDragOver={handlePhotoDragOver}
+                onDragLeave={handlePhotoDragLeave}
+                onDrop={handlePhotoDrop}
+              >
+                <div
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    maxWidth: 350,
+                    aspectRatio: '350 / 500',
+                    border: photoDragOver
+                      ? '2px dashed var(--gold-soft)'
+                      : '1px solid var(--border-soft)',
+                    borderRadius: 10,
+                    background: photoDragOver
+                      ? 'rgba(var(--gold-rgb, 212, 175, 55), 0.08)'
+                      : 'rgba(255,255,255,0.03)',
+                    transition: 'border 0.15s, background 0.15s',
+                  }}
+                >
+                  <img
+                    src={prod.photoPath ? getPhotoPublicUrl(prod.photoPath, prod.photoUpdatedAt) : `${import.meta.env.BASE_URL}placeholder.webp`}
+                    alt="Product photo"
+                    width="350"
+                    height="500"
+                    onError={(e) => {
+                      const fallback = `${import.meta.env.BASE_URL}placeholder.webp`;
+                      if (e.currentTarget.src !== new URL(fallback, window.location.href).href) {
+                        e.currentTarget.src = fallback;
+                      }
                     }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      borderRadius: 10,
+                      display: 'block',
+                    }}
+                  />
+                  {(
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderRadius: 10,
+                        pointerEvents: 'none',
+                        background: photoDragOver
+                          ? 'rgba(var(--gold-rgb, 212, 175, 55), 0.1)'
+                          : 'transparent',
+                        transition: 'background 0.15s',
+                      }}
+                    >
+                      {photoDragOver && (
+                        <span
+                          style={{
+                            color: 'var(--gold-soft)',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            textShadow: '0 0 8px rgba(0,0,0,0.6)',
+                          }}
+                        >
+                          Drop photo here
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {(
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginBottom: 12 }}>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    id="photo-upload-input"
+                    onChange={handlePhotoUpload}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}
+                    disabled={isPending}
+                    onClick={() => photoInputRef.current?.click()}
                   >
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Category</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                        {findLabel('category', prod.categoryCode)}
-                      </span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Kind</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                        {findLabel('gender', prod.genderCode)}
-                      </span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Type</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                        {findLabel('type', prod.typeCode)}
-                      </span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Brand</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                        {findLabel('brand', prod.brandCode)}
-                      </span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Color</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                        {findLabel('color', prod.colorCode)}
-                      </span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>Number</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{serial}</span>
-                    </span>
-                    <span>
-                      <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>DB No</span>{' '}
-                      <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{prod.no}</span>
-                    </span>
-                  </div>
-                );
-              })()}
+                    {isPhotoUpPending ? 'Uploading...' : (prod.photoPath ? 'Change Photo' : 'Upload Photo')}
+                  </Button>
+                  {prod.photoPath && isAdmin && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled
+                      onClick={handlePhotoDelete}
+                      title="Photo deletion requires a separate Storage permission"
+                      style={{ color: '#ef4444', borderColor: '#ef4444', flex: '0 0 auto', whiteSpace: 'nowrap' }}
+                    >
+                      Delete Photo
+                    </Button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </section>
@@ -544,13 +731,23 @@ export default function ProductLookup({
         <section className="page-card" style={{ flex: 2, minWidth: 0 }}>
           {prod ? (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3" style={{ marginBottom: 10 }}>
-                <Input
-                  label="Product Name"
-                  value={localName}
-                  onChange={(e) => setLocalName(e.target.value)}
-                  readOnly={!edit}
-                />
+              <div style={{ marginBottom: 12 }}>{renderProductMetadata()}</div>
+              <div className="grid grid-cols-1 gap-3" style={{ marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, minWidth: 0 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Input
+                      label="Product Name"
+                      value={localName}
+                      onChange={(e) => setLocalName(e.target.value)}
+                      readOnly={!edit}
+                    />
+                  </div>
+                  {onEditToggle && (
+                    <Button variant={edit ? 'primary' : 'outline'} size="sm" onClick={onEditToggle} style={{ flex: '0 0 auto', minWidth: 88 }}>
+                      {edit ? 'Done Editing' : 'Edit'}
+                    </Button>
+                  )}
+                </div>
                 <Input
                   label="Sale Price (PHP)"
                   type="number"
@@ -559,8 +756,23 @@ export default function ProductLookup({
                   readOnly={!edit}
                 />
               </div>
-
               {edit && (
+                <button
+                  type="button"
+                  aria-label={showAdminPricing ? 'Hide Admin Pricing' : 'Show Admin Pricing'}
+                  aria-expanded={showAdminPricing}
+                  onClick={() => setShowAdminPricing((visible) => !visible)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 10, padding: '4px 8px', border: '1px solid var(--border-soft)', borderRadius: 8, background: 'transparent', color: 'var(--gold-soft)', cursor: 'pointer', fontSize: 11, fontWeight: 700 }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                    <circle cx="12" cy="12" r="3" />
+                    {!showAdminPricing && <path d="M3 3l18 18" />}
+                  </svg>
+                  Admin Pricing
+                </button>
+              )}
+              {edit && showAdminPricing && (
                 <div
                   style={{
                     marginBottom: 10,
@@ -634,7 +846,7 @@ export default function ProductLookup({
                     </div>
                   ))}
                 </div>
-                {(edit || showEditToggle) && (
+                {showEditToggle && (
                   <div
                     style={{
                       marginTop: 8,
@@ -644,16 +856,6 @@ export default function ProductLookup({
                       gap: 12,
                     }}
                   >
-                    {edit && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={isPending}
-                        onClick={saveChanges}
-                      >
-                        Save Changes
-                      </Button>
-                    )}
                     {showEditToggle && (
                       <Button
                         variant={edit ? 'primary' : 'outline'}
@@ -666,6 +868,97 @@ export default function ProductLookup({
                   </div>
                 )}
               </div>
+              {edit && String(prod.colorCode || '').toUpperCase() === 'MX' && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gold-soft)', marginBottom: 7 }}>
+                    Mix colors · {localMixColors.length}/{localMixColorCount} selected
+                  </div>
+                  <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                    {[2, 3, 4, 5, 6, 7].map((count) => (
+                      <Button
+                        key={count}
+                        variant={localMixColorCount === count ? 'primary' : 'outline'}
+                        size="sm"
+                        aria-pressed={localMixColorCount === count}
+                        onClick={() => {
+                          setLocalMixColorCount(count);
+                          setLocalMixColors((current) => current.slice(0, count));
+                        }}
+                        style={{ minWidth: 38, padding: '4px 10px' }}
+                      >
+                        {count}
+                      </Button>
+                    ))}
+                  </div>
+                  <ColorTileGrid
+                    colors={mixColorOptions.length > 0 ? mixColorOptions : (codePartsSeed.color || []).filter((part) => String(part.label || '').toLowerCase() !== 'mix')}
+                    selectedColors={localMixColors}
+                    maxSelections={localMixColorCount}
+                    compact
+                    onToggle={(label) => setLocalMixColors((current) => current.includes(label)
+                      ? current.filter((value) => value !== label)
+                      : current.length < localMixColorCount ? [...current, label] : current)}
+                  />
+                </div>
+              )}
+              {edit && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                  <Button variant="primary" size="sm" disabled={isPending} onClick={saveChanges}>
+                    Save Changes
+                  </Button>
+                </div>
+              )}
+              {String(prod.colorCode || '').toUpperCase() === 'MX' && !edit && (
+                <div style={{ marginTop: 20 }}>
+                  {!colorSettingOpen ? (
+                    <>
+                      <Button variant="outline" size="sm" onClick={() => setColorSettingOpen(true)}>Color Setting</Button>
+                      {(prod.mixColors || []).length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                        {prod.mixColors.map((color) => (
+                          <span key={color} style={{ padding: '5px 10px', borderRadius: 999, border: '1px solid var(--gold-soft)', color: 'var(--gold-soft)', fontSize: 12, fontWeight: 700 }}>
+                            {color}
+                          </span>
+                        ))}
+                      </div>}
+                    </>
+                  ) : (
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gold-soft)', marginBottom: 7 }}>
+                        Color Setting · {localMixColors.length}/{localMixColorCount} selected
+                      </div>
+                      <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                        {[2, 3, 4, 5, 6, 7].map((count) => (
+                          <Button key={count} variant={localMixColorCount === count ? 'primary' : 'outline'} size="sm" aria-pressed={localMixColorCount === count} disabled={isColorPending} onClick={() => {
+                            setLocalMixColorCount(count);
+                            setLocalMixColors((current) => current.slice(0, count));
+                          }}>{count}</Button>
+                        ))}
+                      </div>
+                      <ColorTileGrid
+                        colors={mixColorOptions.length > 0 ? mixColorOptions : (codePartsSeed.color || []).filter((part) => String(part.label || '').toLowerCase() !== 'mix')}
+                        selectedColors={localMixColors}
+                        maxSelections={localMixColorCount}
+                        compact
+                        onToggle={(label) => {
+                          if (!isColorPending) setLocalMixColors((current) => current.includes(label)
+                            ? current.filter((value) => value !== label)
+                            : current.length < localMixColorCount ? [...current, label] : current);
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
+                        <Button variant="outline" size="sm" disabled={isColorPending} onClick={() => {
+                          setLocalMixColors(Array.isArray(prod.mixColors) ? prod.mixColors : []);
+                          setLocalMixColorCount(Math.max(2, Math.min(7, prod.mixColors?.length || 2)));
+                          setColorSettingOpen(false);
+                        }}>Cancel</Button>
+                        <Button variant="primary" size="sm" disabled={isColorPending || localMixColors.length !== localMixColorCount} onClick={saveColorSettings}>
+                          {isColorPending ? 'Saving...' : 'Save Colors'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <div className="text-xs text-[var(--text-muted)]">No product selected.</div>
