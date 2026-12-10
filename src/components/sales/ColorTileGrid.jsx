@@ -8,6 +8,13 @@ const colorHex = {
   yellow: '#fed96a', wine: '#881337', lavender: '#e9d5ff',
 };
 
+const colorValue = (label) => {
+  const normalized = normalize(label);
+  if (normalized === 'mix') return 'linear-gradient(135deg, #0b0f36, #6b21a8 40%, #ec4899 70%, #3b82f6)';
+  if (normalized === 'military') return 'radial-gradient(circle at 30% 40%, #5C6647 35%, transparent 36%), radial-gradient(circle at 80% 70%, #302E26 30%, transparent 31%), #C5CBB2';
+  return colorHex[normalized] || 'transparent';
+};
+
 const priority = ['white', 'black', 'navy', 'beige', 'lightgray', 'darkgray'];
 const normalize = (value) => String(value || '').toLowerCase().replace(/[\s._-]/g, '');
 
@@ -44,6 +51,20 @@ export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSel
               ...buttonStyle,
             }}
           >
+            <span
+              aria-hidden="true"
+              style={{
+                width: compact ? 12 : 18,
+                height: compact ? 12 : 18,
+                flex: '0 0 auto',
+                borderRadius: '50%',
+                marginRight: 6,
+                border: ['white', 'ivory', 'silver', 'lightgray', 'transparent'].includes(normalize(label))
+                  ? '1px solid rgba(255,255,255,.65)'
+                  : '1px solid rgba(0,0,0,.25)',
+                background: colorValue(label),
+              }}
+            />
             <span style={{ fontSize: compact ? 12 : 13, lineHeight: 1.1, overflowWrap: 'anywhere', ...buttonStyle?.label }}>{label}</span>
           </button>
         );
