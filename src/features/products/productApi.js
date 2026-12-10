@@ -904,8 +904,8 @@ export async function updateProductMixColors({ code, colors }) {
   const productCode = String(code || '').trim().toUpperCase();
   const selected = Array.isArray(colors) ? colors.map((color) => String(color).trim()) : [];
   if (!productCode || productCode.split('-')[3] !== 'MX') throw new Error('Mix product required.');
-  if (selected.length < 2 || selected.length > 7 || selected.some((color) => !color || color.toLowerCase() === 'mix') || new Set(selected).size !== selected.length) {
-    throw new Error('Select 2 to 7 different colors.');
+  if (selected.length < 1 || selected.length > 7 || selected.some((color) => !color || color.toLowerCase() === 'mix') || new Set(selected).size !== selected.length) {
+    throw new Error('Select 1 to 7 different colors.');
   }
   const updated = await sbUpdate('products', { mix_colors: selected }, {
     filters: [{ column: 'code', op: 'eq', value: productCode }],
