@@ -58,7 +58,7 @@ export function ToastProvider({ children }) {
     }, duration);
   }, []);
 
-  const showToastTyped = useCallback(({ message, type = 'info', duration, code, rawCode }) => {
+  const showToastTyped = useCallback(({ message, type = 'info', duration, code, rawCode, fontScale = 1 }) => {
     if (type === 'error') {
       const safeMessage = sanitizeText(message);
       const fingerprint = `${code || 'UNKNOWN'}|${rawCode || 'UNKNOWN'}|${safeMessage}`;
@@ -88,7 +88,7 @@ export function ToastProvider({ children }) {
     const content = lines.join('\n');
 
     setToasts((prev) => {
-      let next = [...prev, { id, message: content, type }];
+      let next = [...prev, { id, message: content, type, fontScale }];
       // Enforce max error toasts
       const errorToasts = next.filter(t => t.type === 'error');
       if (errorToasts.length > MAX_ERROR_TOASTS) {
@@ -155,7 +155,9 @@ export function ToastProvider({ children }) {
                         inset 0 1px 0 rgba(255, 255, 255, ${isError ? '0.15' : '0.5'})
                       `,
                       fontWeight: 700,
-                      fontSize: isError ? 'var(--font-sm, 13px)' : 'var(--font-lg, 15px)',
+                      fontSize: isError && toast.fontScale !== 1
+                        ? `calc(var(--font-sm, 13px) * ${toast.fontScale})`
+                        : isError ? 'var(--font-sm, 13px)' : 'var(--font-lg, 15px)',
                       display: 'flex',
                       alignItems: isError ? 'stretch' : 'center',
                       flexDirection: 'column',

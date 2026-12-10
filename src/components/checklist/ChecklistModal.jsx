@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
 import { useChecklistDaily, useUpsertChecklistDailyMutation } from '../../features/checklist/checklistHooks';
@@ -98,6 +99,7 @@ function toSharedRecord(dayRow, maxItems) {
 }
 
 export default function ChecklistModal({ open, onClose, employeeNames }) {
+  const navigate = useNavigate();
   const { mutateAsync: upsertChecklist, isPending } = useUpsertChecklistDailyMutation();
   const { showToast, showToastTyped } = useToast();
   const isAdmin = useAdminStore((s) => s.isAuthorized());
@@ -146,6 +148,9 @@ export default function ChecklistModal({ open, onClose, employeeNames }) {
   const [metaMap, setMetaMap] = useState({}); // {index: { by, time }}
   const restoredRef = useRef({ key: '', source: '' });
   const saveQueueRef = useRef(Promise.resolve());
+  const stockRedirectRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(stockRedirectRef.current), []);
 
   useEffect(() => {
     if (!open) return;
@@ -328,6 +333,42 @@ export default function ChecklistModal({ open, onClose, employeeNames }) {
   );
 
   const toggleItem = (idx) => {
+    if (idx === 2 && !checkedMap[idx]) {
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const date = dateKey(yesterday);
+      let stockCheckDone = false;
+      try {
+        stockCheckDone = localStorage.getItem(`checkstock_yesterday_done_v1:${date}`) === '1';
+      } catch {
+        stockCheckDone = false;
+      }
+      if (!stockCheckDone) {
+        if (stockRedirectRef.current) return;
+        showToastTyped({
+          type: 'error',
+          fontScale: 3,
+          message: 'Please complete yesterday\'s stock check on the Check Stock page before checking this item.',
+        });
+        stockRedirectRef.current = setTimeout(() => {
+          stockRedirectRef.current = null;
+          try {
+            localStorage.setItem('__checkstock_autorun_v1', JSON.stringify({
+              date,
+              at: Date.now(),
+              showUnchecked: false,
+              resetSoldChecked: true,
+              showOnly: true,
+            }));
+          } catch {
+            void 0;
+          }
+          onClose?.();
+          navigate('/check-stock');
+        }, 5000);
+        return;
+      }
+    }
     if (!actorName) {
       showToast('Select employee first.');
       return;
