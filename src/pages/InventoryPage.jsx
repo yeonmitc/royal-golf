@@ -13,8 +13,19 @@ import { readStalePhotoData, STALE_PHOTO_CODES_UPDATED_EVENT } from '../features
 import { getSalesQuantitiesForLastSixMonths } from '../features/products/leastSoldProducts';
 import { useAdminStore } from '../store/adminStore';
 
+const TYPE_FILTERS = [
+  { label: 'Top', code: 'TP' },
+  { label: 'Bottom', code: 'BT' },
+  { label: 'Pouch', code: 'PC' },
+  { label: 'Hat', code: 'HT' },
+  { label: 'Bag', code: 'BG' },
+  { label: 'Belt', code: 'BL' },
+];
+
 export default function InventoryPage() {
-  const [gender, setGender] = useState(''); // '', 'M', 'W', 'A'
+  const [gender, setGender] = useState(''); // '', 'M', 'W', 'A', 'U'
+  const [category, setCategory] = useState('');
+  const [productType, setProductType] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [modalCode, setModalCode] = useState('');
   const [editMode, setEditMode] = useState(false);
@@ -78,6 +89,8 @@ export default function InventoryPage() {
 
   const filteredProducts = useMemo(() => {
     let filtered = gender ? allProducts.filter((p) => p.genderCode === gender) : allProducts;
+    if (category) filtered = filtered.filter((p) => p.categoryCode === category);
+    if (productType) filtered = filtered.filter((p) => p.typeCode === productType);
     if (onlyNotSold) {
       filtered = filtered.filter((product) => Number(product.totalStock || 0) > 0);
       filtered = [...filtered].sort((a, b) => {
@@ -134,7 +147,7 @@ export default function InventoryPage() {
       );
     }
     return filtered;
-  }, [allProducts, gender, searchApplied, onlyZeroStock, onlyNotSold, recentSoldQuantities]);
+  }, [allProducts, gender, category, productType, searchApplied, onlyZeroStock, onlyNotSold, recentSoldQuantities]);
 
   return (
     <div className="page-root">
@@ -174,10 +187,16 @@ export default function InventoryPage() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
           <div className="inventory-actions" style={{ maxWidth: '100%', flexWrap: 'wrap' }}>
-            <Button variant={gender === '' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('')}>All</Button>
-            <Button variant={gender === 'M' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('M')}>Men</Button>
-            <Button variant={gender === 'W' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('W')}>Women</Button>
-            <Button variant={gender === 'A' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('A')}>Accessories</Button>
+            <Button variant={category === 'G' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'G'} onClick={() => setCategory(category === 'G' ? '' : 'G')}>Golf</Button>
+            <Button variant={category === 'L' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'L'} onClick={() => setCategory(category === 'L' ? '' : 'L')}>Luxury</Button>
+            <Button variant={category === 'S' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'S'} onClick={() => setCategory(category === 'S' ? '' : 'S')}>Shop</Button>
+            <Button variant={gender === 'M' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'M'} onClick={() => setGender(gender === 'M' ? '' : 'M')}>Man</Button>
+            <Button variant={gender === 'W' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'W'} onClick={() => setGender(gender === 'W' ? '' : 'W')}>Woman</Button>
+            <Button variant={gender === 'A' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'A'} onClick={() => setGender(gender === 'A' ? '' : 'A')}>Acc</Button>
+            {TYPE_FILTERS.map(({ label, code }) => (
+              <Button key={label} variant={code && productType === code ? 'primary' : 'outline'} size="sm" aria-pressed={Boolean(code && productType === code)} disabled={!code} onClick={() => setProductType(productType === code ? '' : code)}>{label}</Button>
+            ))}
+            <Button variant={gender === 'U' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'U'} onClick={() => setGender(gender === 'U' ? '' : 'U')}>Unisex</Button>
           </div>
           <div
             style={{
