@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
@@ -8,6 +8,9 @@ import { useEmployees } from '../features/employees/employeesHooks';
 import { fetchEmployees } from '../features/employees/employeesApi';
 import { getGuides } from '../features/guides/guideApi';
 import { getProductInventoryList } from '../features/products/productApi';
+import { useCodeParts } from '../features/codes/codeHooks';
+import codePartsSeed from '../db/seed/seed-code-parts.json';
+import { colorValue, editableColorValue, normalizeColor, saveColorPalette, useColorPalette } from '../features/colors/colorPalette';
 import * as csvExport from '../utils/csvExport';
 import { normalizeAppError } from '../utils/errorHandler';
 
@@ -17,6 +20,33 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const cfg = getSupabaseConfigSummary();
   const { data: employees = [] } = useEmployees();
+  const { data: codeParts = [] } = useCodeParts();
+  const palette = useColorPalette();
+  const [draftPalette, setDraftPalette] = useState(palette);
+  const [paletteBusy, setPaletteBusy] = useState(false);
+  const colorOptions = useMemo(() => {
+    const byLabel = new Map();
+    for (const part of [...(codePartsSeed.color || []), { label: 'Yellow' }, ...codeParts.filter((item) => item.group === 'color')]) {
+      const label = String(part.label || '').trim();
+      if (label) byLabel.set(normalizeColor(label), label);
+    }
+    return [...byLabel.values()].sort((a, b) => a.localeCompare(b));
+  }, [codeParts]);
+
+  useEffect(() => setDraftPalette(palette), [palette]);
+
+  const savePalette = () => {
+    if (paletteBusy) return;
+    setPaletteBusy(true);
+    try {
+      saveColorPalette(draftPalette);
+      showToast('Color palette saved.');
+    } catch {
+      showToast('Color palette could not be saved on this browser.');
+    } finally {
+      setPaletteBusy(false);
+    }
+  };
 
   const toDateKey = (d) => {
     const y = d.getFullYear();
@@ -321,6 +351,30 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="page-card space-y-3 md:col-span-2">
+          <div className="font-semibold text-sm text-[var(--gold-soft)]">Color Palette</div>
+          <div className="text-xs text-[var(--text-muted)]">Choose the swatch color used in product, inventory, and sales screens on this browser.</div>
+          <div className="palette-color-grid">
+            {colorOptions.map((label) => {
+              const key = normalizeColor(label);
+              return (
+                <label key={key} className="palette-color-item">
+                  <input
+                    type="color"
+                    aria-label={`${label} color`}
+                    value={editableColorValue(label, draftPalette)}
+                    onChange={(event) => setDraftPalette((current) => ({ ...current, [key]: event.target.value }))}
+                  />
+                  <span aria-hidden="true" style={{ width: 16, height: 16, flex: '0 0 auto', borderRadius: '50%', border: '1px solid #888', background: colorValue(label, draftPalette) }} />
+                  <span style={{ overflowWrap: 'anywhere' }}>{label}</span>
+                </label>
+              );
+            })}
+          </div>
+          <Button variant="primary" size="sm" onClick={savePalette} disabled={paletteBusy || JSON.stringify(draftPalette) === JSON.stringify(palette)}>
+            {paletteBusy ? 'Saving...' : 'Save Colors'}
+          </Button>
+        </section>
         <section className="page-card space-y-3">
           <div className="font-semibold text-sm text-[var(--gold-soft)]">Supabase</div>
           <div className="text-sm text-[var(--text-muted)]">

@@ -199,6 +199,39 @@ small { font-size: var(--font-sm); }
   min-width: 0;
 }
 
+.palette-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.palette-color-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #333;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.palette-color-item input[type='color'] {
+  width: 36px !important;
+  height: 32px;
+  flex: 0 0 36px;
+  padding: 0;
+  cursor: pointer;
+}
+
+@media (min-width: 641px) {
+  .palette-color-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1024px) {
+  .palette-color-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
 /* 햄버거 버튼 기본: 항상 보임 (모바일) */
 .hamburger-btn {
   display: inline-flex;

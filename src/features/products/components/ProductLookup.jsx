@@ -1,7 +1,8 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
 import BarcodeListener from '../../../components/common/BarcodeListener';
 import Button from '../../../components/common/Button';
-import ColorTileGrid, { colorValue } from '../../../components/sales/ColorTileGrid';
+import ColorTileGrid from '../../../components/sales/ColorTileGrid';
+import { colorValue, useColorPalette } from '../../colors/colorPalette';
 import Input from '../../../components/common/Input';
 import codePartsSeed from '../../../db/seed/seed-code-parts.json';
 import { useCodeParts } from '../../codes/codeHooks';
@@ -32,6 +33,7 @@ export default function ProductLookup({
   onEditToggle,
 }) {
   const { data: prod, refetch } = useProductWithInventory(code);
+  const palette = useColorPalette();
   const [editLocal, setEditLocal] = useState(Boolean(autoEdit));
   const edit = editMode !== undefined ? Boolean(editMode) : editLocal;
   const { showToast, showToastTyped } = useToast();
@@ -925,7 +927,7 @@ export default function ProductLookup({
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                             {displayColors.map((color) => (
                               <span key={color} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 10px', borderRadius: 999, border: '1px solid var(--gold-soft)', color: 'var(--gold-soft)', fontSize: 12, fontWeight: 700 }}>
-                                <span aria-hidden="true" style={{ width: 12, height: 12, flex: '0 0 auto', borderRadius: '50%', border: ['white', 'ivory', 'silver', 'lightgray', 'transparent'].includes(String(color).toLowerCase().replace(/[\s._-]/g, '')) ? '1px solid rgba(255,255,255,.65)' : '1px solid rgba(0,0,0,.25)', background: colorValue(color) }} />
+                                <span aria-hidden="true" style={{ width: 12, height: 12, flex: '0 0 auto', borderRadius: '50%', border: ['white', 'ivory', 'silver', 'lightgray', 'transparent'].includes(String(color).toLowerCase().replace(/[\s._-]/g, '')) ? '1px solid rgba(255,255,255,.65)' : '1px solid rgba(0,0,0,.25)', background: colorValue(color, palette) }} />
                                 {color}
                               </span>
                             ))}
