@@ -8,7 +8,7 @@ const colorHex = {
   yellow: '#fed96a', wine: '#881337', lavender: '#e9d5ff',
 };
 
-const colorValue = (label) => {
+export const colorValue = (label) => {
   const normalized = normalize(label);
   if (normalized === 'mix') return 'linear-gradient(135deg, #0b0f36, #6b21a8 40%, #ec4899 70%, #3b82f6)';
   if (normalized === 'military') return 'radial-gradient(circle at 30% 40%, #5C6647 35%, transparent 36%), radial-gradient(circle at 80% 70%, #302E26 30%, transparent 31%), #C5CBB2';
