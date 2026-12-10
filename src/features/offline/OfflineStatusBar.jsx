@@ -20,6 +20,8 @@ import {
   countUnsyncedOfflineChecklist,
 } from './offlineDB';
 import { saveProductPhotos } from './photoCache';
+import { recheckStalePhotoCodes } from '../products/stalePhotoCodes';
+import { useAdminStore } from '../../store/adminStore';
 
 const STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const STALE_WARN_MS = 12 * 60 * 60 * 1000; // 12 hours (offline warning threshold)
@@ -41,6 +43,7 @@ function formatAgoShort(isoDate) {
 
 export default function OfflineStatusBar() {
   const { showToast, showToastTyped } = useToast();
+  const isAdmin = useAdminStore((s) => s.isAuthorized());
   const [online, setOnline] = useState(() => isBrowserOnline());
   const [pendingCount, setPendingCount] = useState(0);
   const [pendingChecks, setPendingChecks] = useState(0);
@@ -51,12 +54,26 @@ export default function OfflineStatusBar() {
   const [cachedCount, setCachedCount] = useState(0);
   const [syncingProducts, setSyncingProducts] = useState(false);
   const [savingPhotos, setSavingPhotos] = useState(false);
+  const [recheckingPhotos, setRecheckingPhotos] = useState(false);
   const [photoProgress, setPhotoProgress] = useState(null);
   const [syncingSales, setSyncingSales] = useState(false);
   const [syncingChecks, setSyncingChecks] = useState(false);
   const [syncingMisc, setSyncingMisc] = useState(false);
   const firstRun = useRef(true);
   const bgStarted = useRef(false);
+
+  const handleRecheckPhotos = async () => {
+    if (!online || !useAdminStore.getState().isAuthorized() || recheckingPhotos) return;
+    setRecheckingPhotos(true);
+    try {
+      await recheckStalePhotoCodes();
+      showToast('Product photos rechecked.');
+    } catch {
+      showToast('Could not recheck product photos.');
+    } finally {
+      setRecheckingPhotos(false);
+    }
+  };
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -586,6 +603,25 @@ export default function OfflineStatusBar() {
           ? `Saving Photos ${photoProgress.done}/${photoProgress.total}`
           : savingPhotos ? 'Saving Photos...' : 'Save Photos'}
       </button>
+      {isAdmin && <button
+        type="button"
+        onClick={handleRecheckPhotos}
+        disabled={!online || syncingProducts || savingPhotos || recheckingPhotos}
+        style={{
+          padding: '4px 12px',
+          borderRadius: 999,
+          border: '1px solid var(--border-soft)',
+          background: '#141420',
+          color: !online || syncingProducts || savingPhotos || recheckingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
+          cursor: !online || syncingProducts || savingPhotos || recheckingPhotos ? 'not-allowed' : 'pointer',
+          fontSize: 12,
+          fontWeight: 600,
+          whiteSpace: 'nowrap',
+        }}
+        title="Recheck old sales for Product List photo visibility"
+      >
+        {recheckingPhotos ? 'Rechecking...' : 'Recheck'}
+      </button>}
     </div>
   );
 }

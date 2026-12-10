@@ -3,6 +3,7 @@ export default function DataTable({
   rows = [],
   emptyMessage = 'No data.',
   onRowClick,
+  getRowProps,
   pagination, // { current, totalPages, onPageChange }
 }) {
   if (!rows || rows.length === 0) {
@@ -24,11 +25,12 @@ export default function DataTable({
         <tbody>
           {rows.map((row, idx) => {
             const clickable = row?.clickable !== false && !!onRowClick;
+            const rowProps = getRowProps?.(row) || {};
             return (
               <tr
                 key={row.id || idx}
-                className={`border-b ${clickable ? 'hover:bg-gray-50 cursor-pointer' : ''} ${row.className || ''}`}
-                style={row.style}
+                className={`border-b ${clickable ? 'hover:bg-gray-50 cursor-pointer' : ''} ${row.className || ''} ${rowProps.className || ''}`}
+                style={{ ...row.style, ...rowProps.style }}
                 onClick={clickable ? () => onRowClick(row) : undefined}
               >
                 {columns.map((col) => (

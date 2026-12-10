@@ -64,7 +64,7 @@ export default function AddProductPage() {
   const [type, setType] = useState('');
   const [brand, setBrand] = useState('');
   const [color, setColor] = useState('');
-  const [mixColorCount, setMixColorCount] = useState(2);
+  const [mixColorCount, setMixColorCount] = useState(1);
   const [mixColors, setMixColors] = useState([]);
   const [serial, setSerial] = useState('01');
   const [productNo, setProductNo] = useState('');
@@ -662,7 +662,7 @@ export default function AddProductPage() {
                     Mix colors · {mixColors.length}/{mixColorCount} selected
                   </div>
                   <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                    {[2, 3, 4, 5, 6, 7].map((count) => (
+                    {[1, 2, 3, 4, 5, 6, 7].map((count) => (
                       <Button
                         key={count}
                         type="button"

@@ -150,6 +150,24 @@ export const useCartStore = create(
     set({ items: updatedItems, totalQty, totalPrice });
   },
 
+  setItemSize: (code, oldSize, newSize, sizeDisplay) => {
+    const currentItems = get().items;
+    const item = currentItems.find((i) => i.code === code && i.size === oldSize);
+    if (!item || !newSize) return;
+    if (oldSize === newSize) {
+      const updated = currentItems.map((i) => i === item ? { ...i, sizeDisplay } : i);
+      const { totalQty, totalPrice } = computeTotals(updated);
+      set({ items: updated, totalQty, totalPrice });
+      return;
+    }
+    const existing = currentItems.find((i) => i.code === code && i.size === newSize);
+    const updated = existing
+      ? currentItems.filter((i) => i !== item).map((i) => i === existing ? { ...i, qty: i.qty + item.qty } : i)
+      : currentItems.map((i) => i === item ? { ...i, id: makeCartItemId(code, newSize), size: newSize, sizeDisplay } : i);
+    const { totalQty, totalPrice } = computeTotals(updated);
+    set({ items: updated, totalQty, totalPrice });
+  },
+
   setRentalInfo: (code, size, patch) => {
     const id = makeCartItemId(code, size);
     const p = patch && typeof patch === 'object' ? patch : {};

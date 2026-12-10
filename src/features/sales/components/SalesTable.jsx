@@ -38,6 +38,7 @@ export default function SalesTable({
   isLoading = false,
   isError = false,
   error = null,
+  productThumbnails,
 }) {
   const { showToast, showToastTyped } = useToast();
   const isAdmin = useAdminStore((s) => s.isAuthorized());
@@ -68,6 +69,7 @@ export default function SalesTable({
   const [colorEditTarget, setColorEditTarget] = useState(null);
   const [rentalContactOpen, setRentalContactOpen] = useState(false);
   const [rentalContact, setRentalContact] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(null);
   const { data: guides = [] } = useQuery({
     queryKey: ['guides', 'active'],
     queryFn: getGuides,
@@ -353,7 +355,32 @@ export default function SalesTable({
       ) : (
         soldAtTime
       ),
-      code: row.code,
+      code: productThumbnails ? (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className="stock-check-photo-button"
+            aria-label={`View photo for ${row.code}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              setPhotoPreview({ code: row.code, src: productThumbnails.get(String(row.code || '').trim())?.full });
+            }}
+            style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', flexShrink: 0 }}
+          >
+            <img
+              src={productThumbnails.get(String(row.code || '').trim())?.thumb || `${import.meta.env.BASE_URL}placeholder.webp`}
+              alt=""
+              style={{ width: 50, height: 50, borderRadius: 3, objectFit: 'cover', display: 'block' }}
+              loading="lazy"
+              onError={(e) => {
+                const fallbackUrl = new URL(`${import.meta.env.BASE_URL}placeholder.webp`, window.location.href).href;
+                if (e.currentTarget.src !== fallbackUrl) e.currentTarget.src = fallbackUrl;
+              }}
+            />
+          </button>
+          <span>{row.code}</span>
+        </div>
+      ) : row.code,
       color:
         (row.color || '').trim() === 'Mix' &&
         row.code !== 'GA-OT-EX-MX-02' &&
@@ -803,6 +830,26 @@ export default function SalesTable({
           pagination={pagination}
         />
       </div>
+      <Modal
+        open={!!photoPreview}
+        title={photoPreview?.code || 'Product Photo'}
+        onClose={() => setPhotoPreview(null)}
+        closeOnOverlayClick
+        size="content"
+        containerStyle={{ width: 'min(390px, calc(100vw - 24px))' }}
+      >
+        {photoPreview && (
+          <img
+            src={photoPreview.src || `${import.meta.env.BASE_URL}placeholder.webp`}
+            alt={`${photoPreview.code} product`}
+            style={{ display: 'block', width: '100%', height: 'auto', maxWidth: 350, maxHeight: 'min(500px, calc(80dvh - 80px))', objectFit: 'contain', margin: '0 auto' }}
+            onError={(e) => {
+              const fallbackUrl = new URL(`${import.meta.env.BASE_URL}placeholder.webp`, window.location.href).href;
+              if (e.currentTarget.src !== fallbackUrl) e.currentTarget.src = fallbackUrl;
+            }}
+          />
+        )}
+      </Modal>
       <RefundModal
         open={refundOpen}
         saleItem={refundTarget}

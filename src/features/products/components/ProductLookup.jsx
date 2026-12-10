@@ -70,7 +70,7 @@ export default function ProductLookup({
     if (!edit) {
       const savedColors = Array.isArray(prod?.mixColors) ? prod.mixColors : [];
       setLocalMixColors(savedColors);
-      setLocalMixColorCount(Math.max(2, Math.min(7, savedColors.length || 2)));
+      setLocalMixColorCount(Math.max(1, Math.min(7, savedColors.length || 1)));
     }
   }, [edit, prod]);
 
@@ -114,7 +114,7 @@ export default function ProductLookup({
     if (prod) {
       setLocalName(prod.nameKo || '');
       setLocalMixColors(Array.isArray(prod.mixColors) ? prod.mixColors : []);
-      setLocalMixColorCount(Math.max(2, Math.min(7, prod.mixColors?.length || 2)));
+      setLocalMixColorCount(Math.max(1, Math.min(7, prod.mixColors?.length || 1)));
       setLocalPrice(prod.salePricePhp ?? 0);
       setLocalCprice(prod.cprice ?? prod.priceCny ?? 0);
       setLocalKprice(prod.kprice ?? 0);
@@ -876,7 +876,7 @@ export default function ProductLookup({
                     Mix colors · {localMixColors.length}/{localMixColorCount} selected
                   </div>
                   <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                    {[2, 3, 4, 5, 6, 7].map((count) => (
+                    {[1, 2, 3, 4, 5, 6, 7].map((count) => (
                       <Button
                         key={count}
                         variant={localMixColorCount === count ? 'primary' : 'outline'}
@@ -936,7 +936,7 @@ export default function ProductLookup({
                         Color Setting · {localMixColors.length}/{localMixColorCount} selected
                       </div>
                       <div role="group" aria-label="Number of Mix colors" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                        {[2, 3, 4, 5, 6, 7].map((count) => (
+                        {[1, 2, 3, 4, 5, 6, 7].map((count) => (
                           <Button key={count} variant={localMixColorCount === count ? 'primary' : 'outline'} size="sm" aria-pressed={localMixColorCount === count} disabled={isColorPending} onClick={() => {
                             setLocalMixColorCount(count);
                             setLocalMixColors((current) => current.slice(0, count));
@@ -957,7 +957,7 @@ export default function ProductLookup({
                       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
                         <Button variant="outline" size="sm" disabled={isColorPending} onClick={() => {
                           setLocalMixColors(Array.isArray(prod.mixColors) ? prod.mixColors : []);
-                          setLocalMixColorCount(Math.max(2, Math.min(7, prod.mixColors?.length || 2)));
+                          setLocalMixColorCount(Math.max(1, Math.min(7, prod.mixColors?.length || 1)));
                           setColorSettingOpen(false);
                         }}>Cancel</Button>
                         <Button variant="primary" size="sm" disabled={isColorPending || localMixColors.length !== localMixColorCount} onClick={saveColorSettings}>

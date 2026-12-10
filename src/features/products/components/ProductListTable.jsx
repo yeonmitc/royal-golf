@@ -29,6 +29,7 @@ export default function ProductListTable({
   isLoading,
   isError,
   error,
+  stalePhotoCodes,
   onClearFilter: _onClearFilter,
   isFiltered: _isFiltered,
 }) {
@@ -168,7 +169,7 @@ export default function ProductListTable({
       style: isOutOfStock ? { color: '#ef4444' } : undefined,
       code: (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          {!isOutOfStock && (
+          {(!isOutOfStock || !stalePhotoCodes?.has(p.code)) && (
             <img
               src={thumbUrl || fallbackUrl}
               alt=""

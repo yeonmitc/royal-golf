@@ -799,10 +799,6 @@ main[data-scroll-root='main'] {
   margin-top: auto;
 }
 
-.scan-result-no-photo {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 @container (max-width: 620px) {
   .scan-result-layout {
     grid-template-columns: minmax(0, 1fr);

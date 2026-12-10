@@ -1,6 +1,5 @@
 // src/pages/InventoryPage.jsx
 import { useEffect, useMemo, useState } from 'react';
-import soldoutSvg from '../assets/soldout.svg';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import ExportActions from '../components/common/ExportActions';
@@ -10,6 +9,8 @@ import { useToast } from '../context/ToastContext';
 import ProductListTable from '../features/products/components/ProductListTable';
 import ProductLookup from '../features/products/components/ProductLookup';
 import { useProductInventoryList } from '../features/products/productHooks';
+import { readStalePhotoData, STALE_PHOTO_CODES_UPDATED_EVENT } from '../features/products/stalePhotoCodes';
+import { getSalesQuantitiesForLastSixMonths } from '../features/products/leastSoldProducts';
 import { useAdminStore } from '../store/adminStore';
 
 export default function InventoryPage() {
@@ -20,6 +21,11 @@ export default function InventoryPage() {
   const [searchQ, setSearchQ] = useState('');
   const [searchApplied, setSearchApplied] = useState('');
   const [onlyZeroStock, setOnlyZeroStock] = useState(false);
+  const [onlyNotSold, setOnlyNotSold] = useState(false);
+  const [notSoldLoading, setNotSoldLoading] = useState(false);
+  const [recentSoldQuantities, setRecentSoldQuantities] = useState(null);
+  const [photoCheck, setPhotoCheck] = useState(readStalePhotoData);
+  const stalePhotoCodes = useMemo(() => new Set(photoCheck.records.map((record) => record.code)), [photoCheck]);
   const { data: allProducts = [], isLoading, isError, error } = useProductInventoryList();
 
   const isAdmin = useAdminStore((s) => s.isAuthorized());
@@ -41,8 +47,45 @@ export default function InventoryPage() {
     setSearchQ('');
   };
 
+  const toggleNotSold = async () => {
+    if (notSoldLoading) return;
+    if (onlyNotSold) {
+      setOnlyNotSold(false);
+      return;
+    }
+    setNotSoldLoading(true);
+    try {
+      const quantities = await getSalesQuantitiesForLastSixMonths();
+      setRecentSoldQuantities(quantities);
+      setOnlyZeroStock(false);
+      setOnlyNotSold(true);
+    } catch {
+      showToast('Could not load sales for the last 6 months.');
+    } finally {
+      setNotSoldLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const refreshPhotoCodes = () => setPhotoCheck(readStalePhotoData());
+    window.addEventListener(STALE_PHOTO_CODES_UPDATED_EVENT, refreshPhotoCodes);
+    window.addEventListener('storage', refreshPhotoCodes);
+    return () => {
+      window.removeEventListener(STALE_PHOTO_CODES_UPDATED_EVENT, refreshPhotoCodes);
+      window.removeEventListener('storage', refreshPhotoCodes);
+    };
+  }, []);
+
   const filteredProducts = useMemo(() => {
     let filtered = gender ? allProducts.filter((p) => p.genderCode === gender) : allProducts;
+    if (onlyNotSold) {
+      filtered = filtered.filter((product) => Number(product.totalStock || 0) > 0);
+      filtered = [...filtered].sort((a, b) => {
+        const aQty = recentSoldQuantities?.get(a.code) || 0;
+        const bQty = recentSoldQuantities?.get(b.code) || 0;
+        return aQty - bQty || a.code.localeCompare(b.code);
+      });
+    }
     const qRaw = String(searchApplied || '').trim();
     const isCodeSearch = qRaw.startsWith('#');
     const q = (isCodeSearch ? qRaw.slice(1) : qRaw).toLowerCase();
@@ -74,6 +117,7 @@ export default function InventoryPage() {
       }
       return filtered;
     }
+    if (onlyNotSold) return filtered;
     if (onlyZeroStock) {
       filtered = filtered.filter(
         (p) =>
@@ -90,7 +134,7 @@ export default function InventoryPage() {
       );
     }
     return filtered;
-  }, [allProducts, gender, searchApplied, onlyZeroStock]);
+  }, [allProducts, gender, searchApplied, onlyZeroStock, onlyNotSold, recentSoldQuantities]);
 
   return (
     <div className="page-root">
@@ -98,36 +142,6 @@ export default function InventoryPage() {
         <div>
           <div className="page-title">Inventory</div>
           <div className="page-subtitle">View and edit overall inventory and product details.</div>
-        </div>
-        <div className="page-actions inventory-actions">
-          <Button
-            variant={gender === '' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setGender('')}
-          >
-            All
-          </Button>
-          <Button
-            variant={gender === 'M' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setGender('M')}
-          >
-            Men
-          </Button>
-          <Button
-            variant={gender === 'W' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setGender('W')}
-          >
-            Women
-          </Button>
-          <Button
-            variant={gender === 'A' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setGender('A')}
-          >
-            Accessories
-          </Button>
         </div>
       </div>
 
@@ -158,21 +172,28 @@ export default function InventoryPage() {
             : null
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+          <div className="inventory-actions" style={{ maxWidth: '100%', flexWrap: 'wrap' }}>
+            <Button variant={gender === '' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('')}>All</Button>
+            <Button variant={gender === 'M' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('M')}>Men</Button>
+            <Button variant={gender === 'W' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('W')}>Women</Button>
+            <Button variant={gender === 'A' ? 'primary' : 'outline'} size="sm" onClick={() => setGender('A')}>Accessories</Button>
+          </div>
           <div
             style={{
               display: 'flex',
-              width: '100%',
+              flex: '1 1 360px',
+              maxWidth: 560,
+              minWidth: 0,
               alignItems: 'center',
-              gap: 10,
-              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
+              marginLeft: 'auto',
             }}
           >
             <div
               style={{
-                flex: 1,
+                flex: '1 1 auto',
                 minWidth: 0,
-                maxWidth: 560,
                 display: 'flex',
                 gap: 8,
                 alignItems: 'center',
@@ -212,37 +233,42 @@ export default function InventoryPage() {
               />
               <Button
                 variant="outline"
-                size="sm"
-                onClick={() => setOnlyZeroStock(!onlyZeroStock)}
+                size="md"
+                onClick={() => { setOnlyZeroStock(!onlyZeroStock); setOnlyNotSold(false); }}
                 title="Only 0 Stock"
+                aria-label="Only 0 Stock"
+                aria-pressed={onlyZeroStock}
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 30,
+                  height: 30,
+                  minWidth: 30,
                   padding: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  border: 'none',
-                  backgroundColor: 'transparent',
-                  boxShadow: 'none',
-                  marginTop: 0,
+                  borderRadius: '50%',
+                  color: onlyZeroStock ? '#ef4444' : 'var(--gold)',
+                  borderColor: onlyZeroStock ? '#ef4444' : 'var(--gold)',
                 }}
               >
-                <div
-                  style={{
-                    width: 24,
-                    height: 24,
-                    backgroundColor: onlyZeroStock ? '#ef4444' : 'var(--gold-soft)',
-                    maskImage: `url(${soldoutSvg})`,
-                    WebkitMaskImage: `url(${soldoutSvg})`,
-                    maskSize: 'contain',
-                    WebkitMaskSize: 'contain',
-                    maskRepeat: 'no-repeat',
-                    WebkitMaskRepeat: 'no-repeat',
-                    maskPosition: 'center',
-                    WebkitMaskPosition: 'center',
-                  }}
-                />
+                <span style={{ fontSize: 8, fontWeight: 900, letterSpacing: '-0.04em', lineHeight: 1 }}>SOLD</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="md"
+                onClick={toggleNotSold}
+                disabled={notSoldLoading}
+                title="In-stock products by sales quantity in the last 6 months, lowest first"
+                aria-label="Least sold in the last 6 months"
+                aria-pressed={onlyNotSold}
+                style={{
+                  width: 30,
+                  height: 30,
+                  minWidth: 30,
+                  padding: 0,
+                  borderRadius: '50%',
+                  color: onlyNotSold ? '#ef4444' : 'var(--gold)',
+                  borderColor: onlyNotSold ? '#ef4444' : 'var(--gold)',
+                }}
+              >
+                <span style={{ fontSize: 9, fontWeight: 900, lineHeight: 1 }}>{notSoldLoading ? '...' : 'NOT'}</span>
               </Button>
             </div>
           </div>
@@ -252,6 +278,7 @@ export default function InventoryPage() {
           isLoading={isLoading}
           isError={isError}
           error={error}
+          stalePhotoCodes={stalePhotoCodes}
           onSelect={(p) => {
             setModalCode(p.code);
             setModalOpen(true);

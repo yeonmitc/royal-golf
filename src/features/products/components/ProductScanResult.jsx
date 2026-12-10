@@ -16,18 +16,22 @@ import { hasFixedWhiteSaleColor } from '../mixColorRules';
  * props:
  * - code: 스캔된 제품코드
  */
-export default function ProductScanResult({ code }) {
+export default function ProductScanResult({ code, editingCartItem = null, onFinishCartEdit }) {
   const normalizedCode = String(code || '').trim();
   const { data, isLoading, fetchStatus, isError, error } = useProductWithInventory(normalizedCode);
   const addItem = useCartStore((s) => s.addItem);
   const setItemColor = useCartStore((s) => s.setItemColor);
+  const setItemSize = useCartStore((s) => s.setItemSize);
   const cartItems = useCartStore((s) => s.items);
   const [selectedColor, setSelectedColor] = useState('');
+  const [selectedSize, setSelectedSize] = useState('');
 
   const productCode = String(data?.code || code || '').trim();
   useEffect(() => {
-    setSelectedColor('');
-  }, [productCode]);
+    const existingCartItem = editingCartItem || cartItems.find((item) => item.code === productCode);
+    setSelectedColor(existingCartItem?.color || '');
+    setSelectedSize(editingCartItem?.size || '');
+  }, [productCode, editingCartItem?.id, cartItems]);
 
   const reservedBySize = useMemo(() => {
     const m = new Map();
@@ -116,8 +120,25 @@ export default function ProductScanResult({ code }) {
   }).filter((row) => row.stockQty > 0);
 
   const handleAddToCart = (sizeRow) => {
+    if (editingCartItem) {
+      if (sizeRow.size === editingCartItem.size) {
+        if (getRemainingSizeStock(sizeRow) <= 0) return;
+        addItem({ ...editingCartItem, qty: 1 });
+        onFinishCartEdit?.();
+        return;
+      }
+      if (getRemainingSizeStock(sizeRow) < Number(editingCartItem.qty || 1)) return;
+      setItemColor(editingCartItem.code, editingCartItem.size, hasFixedWhiteSaleColor(data.code) ? 'White' : isMix ? selectedColor : defaultColor);
+      setItemSize(editingCartItem.code, editingCartItem.size, sizeRow.size, formatSizeDisplay(data.code, sizeRow.size));
+      onFinishCartEdit?.();
+      return;
+    }
     const remaining = getRemainingSizeStock(sizeRow);
     if (remaining <= 0) return;
+    const existingQty = cartItems
+      .filter((item) => item.code === data.code && item.size === sizeRow.size)
+      .reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+    if (existingQty >= Number(sizeRow.stockQty || 0)) return;
     addItem({
       code: data.code,
       size: sizeRow.size,
@@ -131,8 +152,7 @@ export default function ProductScanResult({ code }) {
 
   return (
     <div className="p-3 border rounded-md bg-white text-xs scan-result-container">
-      <div className={`scan-result-layout${remainingTotalStock <= 0 ? ' scan-result-no-photo' : ''}`}>
-      {remainingTotalStock > 0 && (
+      <div className="scan-result-layout">
         <img
           className="scan-result-photo"
           src={data.photoPath ? getPhotoPublicUrl(data.photoPath, data.photoUpdatedAt) : `${import.meta.env.BASE_URL}placeholder.webp`}
@@ -145,7 +165,6 @@ export default function ProductScanResult({ code }) {
             if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
           }}
         />
-      )}
       <div className="scan-result-details">
       <div>
         <DataTable
@@ -177,13 +196,16 @@ export default function ProductScanResult({ code }) {
       </div>
 
       {remainingTotalStock > 0 && hasFixedWhiteSaleColor(data.code) && (
-        <div style={{ fontWeight: 700 }}>Color: White</div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontWeight: 700, textAlign: 'center', color: 'var(--gold-soft)' }}>Color</span>
+          <ColorTileGrid colors={[{ code: 'White', label: 'White' }]} selectedColors={['White']} onToggle={() => {}} compact buttonStyle={{ minHeight: 42, padding: '9px 14px', fontSize: 16, label: { fontSize: 24 } }} containerStyle={{ justifyContent: 'center' }} />
+        </div>
       )}
 
       {remainingTotalStock > 0 && isMix && !hasFixedWhiteSaleColor(data.code) && (
           <div>
             <div>
-              <div style={{ marginBottom: 5, fontWeight: 700 }}>Color</div>
+              <div style={{ marginBottom: 5, fontWeight: 700, textAlign: 'center', color: 'var(--gold-soft)' }}>Color</div>
               {(data.mixColors || []).length > 0 ? (
                 <ColorTileGrid
                   colors={data.mixColors.map((color) => ({ code: color, label: color }))}
@@ -191,12 +213,15 @@ export default function ProductScanResult({ code }) {
                   maxSelections={1}
                   disableAtMax={false}
                   compact
+                  buttonStyle={{ minHeight: 42, padding: '9px 14px', fontSize: 16, label: { fontSize: 24 } }}
+                  containerStyle={{ justifyContent: 'center' }}
                   onToggle={(color) => {
                     const nextColor = selectedColor === color ? '' : color;
                     setSelectedColor(nextColor);
-                    cartItems.filter((item) => item.code === data.code).forEach((item) => {
-                      setItemColor(data.code, item.size, nextColor);
-                    });
+                    const targetItems = editingCartItem
+                      ? [editingCartItem]
+                      : cartItems.filter((item) => item.code === data.code);
+                    targetItems.forEach((item) => setItemColor(item.code, item.size, nextColor));
                   }}
                 />
               ) : <div style={{ color: 'var(--text-muted)' }}>No Mix colors registered.</div>}
@@ -228,7 +253,7 @@ export default function ProductScanResult({ code }) {
             size: row.sizeDisplay,
             stock: getRemainingSizeStock(row),
             action: (
-              <Button variant="outline" size="sm" disabled={getRemainingSizeStock(row) <= 0} onClick={() => handleAddToCart(row)}>
+              <Button variant="outline" size="sm" disabled={editingCartItem && row.size !== editingCartItem.size ? getRemainingSizeStock(row) < Number(editingCartItem.qty || 1) : getRemainingSizeStock(row) <= 0} onClick={() => handleAddToCart(row)}>
                 + Add
               </Button>
             ),

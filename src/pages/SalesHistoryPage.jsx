@@ -13,6 +13,7 @@ import { KAKAO_FRIEND_ID, MR_MOON_CASH_DISCOUNT_ID, MR_MOON_DISCOUNT_GUIDE_ID, N
 import SalesTable from '../features/sales/components/SalesTable';
 import { isJudyConsignmentCode, recognizedRevenue } from '../features/sales/judyRevenue';
 import { useSalesHistoryFiltered } from '../features/sales/salesHooks';
+import { getPhotoPublicUrl, sbSelect } from '../db/supabaseRest';
 
 const EMPTY_ROWS = [];
 
@@ -129,6 +130,25 @@ export default function SalesHistoryPage() {
     toDate: filters.toDate,
     query: filters.query,
   });
+  const isSingleDayQuery = Boolean(filters.fromDate && filters.fromDate === filters.toDate);
+  const { data: products = [] } = useQuery({
+    queryKey: ['sales', 'product-thumbnails'],
+    queryFn: () => sbSelect('products', { select: 'code,photo_path,photo_updated_at' }),
+    enabled: isSingleDayQuery,
+    staleTime: 2 * 60 * 1000,
+  });
+  const productThumbnails = useMemo(() => {
+    if (!isSingleDayQuery) return undefined;
+    return new Map((products || []).map((product) => [
+      String(product.code || '').trim(),
+      product.photo_path
+        ? {
+          thumb: getPhotoPublicUrl(product.photo_path.replace(/[^/]+$/, 'thumb.webp'), product.photo_updated_at),
+          full: getPhotoPublicUrl(product.photo_path, product.photo_updated_at),
+        }
+        : null,
+    ]));
+  }, [isSingleDayQuery, products]);
 
   const { data: guides = [] } = useQuery({
     queryKey: ['guides', 'active'],
@@ -928,7 +948,7 @@ export default function SalesHistoryPage() {
         >
           {cardActions}
         </div>
-        <SalesTable rows={visibleRows} isLoading={isLoading} isError={isError} error={error} />
+        <SalesTable rows={visibleRows} isLoading={isLoading} isError={isError} error={error} productThumbnails={productThumbnails} />
         {hasSelectedGuide && (
           <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '6px 24px', marginTop: 12, color: 'var(--gold-soft)', fontSize: 16, fontWeight: 700, textAlign: 'center' }}>
             <span>가이드 해당 날짜 커미션: {isLoading ? '조회 중...' : isError ? '조회 실패' : `${Math.round(summary.totalCommission).toLocaleString('en-US')} PHP`}</span>

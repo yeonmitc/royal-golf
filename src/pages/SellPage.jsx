@@ -95,6 +95,7 @@ function saveCalculatorRate(currency, rate) {
 
 export default function SellPage({ calculatorRoute = false }) {
   const [code, setCode] = useState('');
+  const [editingCartItem, setEditingCartItem] = useState(null);
   const [calculatorOpen, setCalculatorOpen] = useState(calculatorRoute);
   const [calculatorMobile, setCalculatorMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [calculatorPhp, setCalculatorPhp] = useState('');
@@ -486,11 +487,11 @@ export default function SellPage({ calculatorRoute = false }) {
         </div>
 
         <div className="page-actions gap-2">
-          <BarcodeListener onCode={setCode} />
+          <BarcodeListener onCode={(nextCode) => { setEditingCartItem(null); setCode(nextCode); }} />
           <Input
             label={null}
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => { setEditingCartItem(null); setCode(e.target.value); }}
             placeholder="Scan barcode or enter code"
             className="w-[320px] max-w-full"
           />
@@ -525,7 +526,7 @@ export default function SellPage({ calculatorRoute = false }) {
       <div className="stack-mobile" style={{ display: 'flex', flexDirection: 'row', gap: 16 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <Card title="Scan Result">
-            <ProductScanResult code={code} />
+            <ProductScanResult code={code} editingCartItem={editingCartItem} onFinishCartEdit={() => setEditingCartItem(null)} />
           </Card>
         </div>
 
@@ -753,6 +754,16 @@ export default function SellPage({ calculatorRoute = false }) {
                       ),
                     };
                   })}
+                  onRowClick={(row) => {
+                    const item = cartItems.find((cartItem, idx) => `${cartItem.code}-${cartItem.size}-${idx}` === row.id);
+                    if (!item) return;
+                    setEditingCartItem(item);
+                    setCode(item.code);
+                  }}
+                  getRowProps={(row) => ({
+                    className: editingCartItem && row.id === `${editingCartItem.code}-${editingCartItem.size}-${cartItems.indexOf(editingCartItem)}` ? 'bg-amber-900/20' : '',
+                    title: 'Click to edit this cart item',
+                  })}
                 />
               </div>
             )}
@@ -858,16 +869,18 @@ export default function SellPage({ calculatorRoute = false }) {
                       fontSize: 15,
                       minWidth: 0,
                       textAlign: 'center',
-                      overflowWrap: 'anywhere',
+                      whiteSpace: 'normal',
+                      overflowWrap: 'normal',
+                      wordBreak: 'normal',
+                      lineHeight: 1.35,
                     }}
                   >
-                    Total{' '}
-                    <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{totalQty}</span>{' '}
-                    items ·{' '}
-                    <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>
-                      {paymentCurrency !== 'PHP' && !(selectedRate > 0) ? '—' : displayPaymentTotal.toLocaleString('en-US')}
-                    </span>{' '}
-                    {paymentCurrency}
+                    <span style={{ display: 'block', whiteSpace: 'nowrap' }}>
+                      Total <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{totalQty}</span> items
+                    </span>
+                    <span style={{ display: 'block', whiteSpace: 'nowrap', color: 'var(--gold-soft)', fontWeight: 700 }}>
+                      {paymentCurrency !== 'PHP' && !(selectedRate > 0) ? '—' : displayPaymentTotal.toLocaleString('en-US')} {paymentCurrency}
+                    </span>
                   </span>
                   <div
                     style={{

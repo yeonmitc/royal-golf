@@ -11,7 +11,7 @@ const colorHex = {
 const priority = ['white', 'black', 'navy', 'beige', 'lightgray', 'darkgray'];
 const normalize = (value) => String(value || '').toLowerCase().replace(/[\s._-]/g, '');
 
-export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSelections = 1, compact = false, disableAtMax = true }) {
+export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSelections = 1, compact = false, disableAtMax = true, buttonStyle, containerStyle }) {
   const ordered = [...colors].sort((a, b) => {
     const left = priority.indexOf(normalize(a.label));
     const right = priority.indexOf(normalize(b.label));
@@ -20,7 +20,7 @@ export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSel
   });
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${compact ? 82 : 100}px, 1fr))`, gap: compact ? 5 : 8 }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: compact ? 6 : 8, ...containerStyle }}>
       {ordered.map((color) => {
         const label = String(color.label || '').trim();
         const selected = selectedColors.includes(label);
@@ -34,17 +34,17 @@ export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSel
             onClick={() => onToggle(label)}
             title={disabled ? `Maximum ${maxSelections} colors` : label}
             style={{
-              minHeight: compact ? 49 : 70,
-              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-              gap: compact ? 4 : 8, padding: compact ? 5 : 12, borderRadius: 8,
-              border: selected ? '2px solid var(--gold)' : '1px solid #333',
-              background: selected ? 'var(--gold)' : '#000',
+              minHeight: 32,
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              padding: '6px 11px', borderRadius: 999,
+              border: selected ? '1px solid var(--gold)' : '1px solid var(--gold)',
+              background: selected ? 'var(--gold)' : 'transparent',
               color: selected ? '#000' : '#fff', fontWeight: selected ? 700 : 400,
               opacity: disabled ? 0.5 : 1, cursor: disabled ? 'not-allowed' : 'pointer',
+              ...buttonStyle,
             }}
           >
-            <span style={{ width: compact ? 16 : 24, height: compact ? 16 : 24, borderRadius: '50%', border: '1px solid rgba(255,255,255,.5)', background: colorHex[normalize(label)] || '#777' }} />
-            <span style={{ fontSize: compact ? 10 : 12, lineHeight: 1.1, overflowWrap: 'anywhere' }}>{label}</span>
+            <span style={{ fontSize: compact ? 12 : 13, lineHeight: 1.1, overflowWrap: 'anywhere', ...buttonStyle?.label }}>{label}</span>
           </button>
         );
       })}
