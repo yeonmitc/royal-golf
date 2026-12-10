@@ -88,7 +88,11 @@ export function normalizeAppError(error, { code, fallbackMessage = 'Unexpected e
   const msgUpper = String(error?.message || '').toUpperCase();
   if (msgUpper.startsWith('PHOTO_')) {
     appCode = msgUpper;
-    return { type: 'error', code: appCode, rawCode: rawCode || 'PHOTO_ERROR', message };
+    const photoMessage = {
+      PHOTO_WEBP_ONLY: 'Only WebP files can be uploaded.',
+      PHOTO_TOO_LARGE: 'Only files up to 100 KB can be uploaded.',
+    }[msgUpper];
+    return { type: 'error', code: appCode, rawCode: rawCode || 'PHOTO_ERROR', message: photoMessage || message };
   }
 
   // Auto-upgrade appCode for DB constraint violations to avoid misleading labels

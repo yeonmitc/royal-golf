@@ -704,7 +704,7 @@ export default function ProductLookup({
                   <input
                     ref={photoInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/webp,.webp"
                     style={{ display: 'none' }}
                     id="photo-upload-input"
                     onChange={handlePhotoUpload}

@@ -2,7 +2,7 @@
  * Image processing utilities for product photos.
  *
  * Goals (from docs/2026-12-09_product_photo_ui_plan.md):
- * - Detail photo: 350×500px, max 100KB, JPEG/WebP
+ * - WebP original: max 100KB; detail photo: 350×500px, max 100KB
  * - List thumbnail: 50×50px square from detail, target ≤2KB, encoded as data URL
  */
 
@@ -156,6 +156,6 @@ function blobToDataUrl(blob) {
  */
 export function validatePhotoFile(file) {
   if (!file) throw new Error('PHOTO_NO_FILE');
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('PHOTO_NOT_IMAGE');
-  if (file.size > 10 * 1024 * 1024) throw new Error('PHOTO_TOO_LARGE'); // 10MB raw max
+  if (file.type !== 'image/webp') throw new Error('PHOTO_WEBP_ONLY');
+  if (file.size > MAX_FILE_SIZE) throw new Error('PHOTO_TOO_LARGE'); // 100KB raw max
 }
