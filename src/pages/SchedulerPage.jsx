@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
@@ -207,10 +207,22 @@ export default function SchedulerPage() {
   const [copiedDay, setCopiedDay] = useState(null);
   const [dragOverDateKey, setDragOverDateKey] = useState(null);
   const [payrollStartDate, setPayrollStartDate] = useState('');
-  const [janiceHolidayDays, setJaniceHolidayDays] = useState(0);
-  const [berlynHolidayDays, setBerlynHolidayDays] = useState(0);
-  const [thirdHolidayDays, setThirdHolidayDays] = useState(0);
+  const [holidays, setHolidays] = useState(null);
+  const [holidayError, setHolidayError] = useState('');
+  const [payrollError, setPayrollError] = useState('');
+  const [payrollCalculating, setPayrollCalculating] = useState(false);
+  const payrollResultRef = useRef(null);
+  useEffect(() => {
+    sbSelect('scheduler_holidays', { select: 'holiday_date,name,holiday_type,scope', limit: 500 })
+      .then((data) => setHolidays(new Map((data || []).map((row) => [row.holiday_date, row]))))
+      .catch(() => setHolidayError('공휴일 정보를 불러오지 못했습니다. 페이지를 새로고침해 주세요.'));
+  }, []);
   const [payrollResult, setPayrollResult] = useState(null);
+  useEffect(() => {
+    if (isMobile && payrollResult) {
+      requestAnimationFrame(() => payrollResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+  }, [isMobile, payrollResult]);
   const [janiceCopyText, setJaniceCopyText] = useState('');
   const [berlynCopyText, setBerlynCopyText] = useState('');
   const [thirdCopyText, setThirdCopyText] = useState('');
@@ -239,17 +251,6 @@ export default function SchedulerPage() {
       })
       .catch(() => setPaidPeriodsLoaded(true));
   }, [paidPeriodsLoaded]);
-
-  const HOLIDAY_DAY_OPTIONS = [
-    { label: '없음', value: 0 },
-    { label: '1일', value: 1 },
-    { label: '2일', value: 2 },
-    { label: '3일', value: 3 },
-    { label: '4일', value: 4 },
-    { label: '5일', value: 5 },
-    { label: '6일', value: 6 },
-    { label: '7일', value: 7 },
-  ];
 
   const formatDateLabel = (dateKey) => {
     const d = parseDateKey(dateKey);
@@ -281,7 +282,7 @@ export default function SchedulerPage() {
   };
 
   const calculatePayroll = async (startDateStr) => {
-    if (!startDateStr) return null;
+    if (!startDateStr || !holidays) return null;
     const startDate = parseDateKey(startDateStr);
     if (!startDate) return null;
 
@@ -312,7 +313,8 @@ export default function SchedulerPage() {
       });
       if (!Array.isArray(payrollRows)) payrollRows = [];
     } catch {
-      payrollRows = [];
+      setPayrollError('근무 기록을 불러오지 못했습니다. 다시 계산해 주세요.');
+      return null;
     }
 
     const getEntryHours = (row, date) => {
@@ -340,6 +342,9 @@ export default function SchedulerPage() {
     let thirdSoloUnits = 0;
     let thirdTenHourUnits = 0;
     let thirdSharedUnits = 0;
+    const janiceHolidayDates = [];
+    const berlynHolidayDates = [];
+    const thirdHolidayDates = [];
 
     for (let i = 0; i < 14; i++) {
       const d = addDays(startDate, i);
@@ -373,6 +378,11 @@ export default function SchedulerPage() {
         else if (rate === 650) thirdSoloUnits++;
         else if (rate === 500) thirdSharedUnits++;
       });
+      if (holidays.has(dateKey)) {
+        if (berlynEntries.some((r) => getThreeStaffDailyRate(getEntryHours(r, d)) > 0)) berlynHolidayDates.push(dateKey);
+        if (janiceEntries.some((r) => getThreeStaffDailyRate(getEntryHours(r, d)) > 0)) janiceHolidayDates.push(dateKey);
+        if (thirdEntries.some((r) => getThreeStaffDailyRate(getEntryHours(r, d)) > 0)) thirdHolidayDates.push(dateKey);
+      }
     }
 
     const SHARED_RATE = 500;
@@ -380,9 +390,9 @@ export default function SchedulerPage() {
     const TEN_HOUR_RATE = 750;
     const HOLIDAY_RATE = 150;
 
-    const jHoliday = Number(janiceHolidayDays);
-    const bHoliday = Number(berlynHolidayDays);
-    const tHoliday = Number(thirdHolidayDays);
+    const jHoliday = janiceHolidayDates.length;
+    const bHoliday = berlynHolidayDates.length;
+    const tHoliday = thirdHolidayDates.length;
 
     const janiceSharedPay = janiceSharedUnits * SHARED_RATE;
     const janiceSoloPay = janiceSoloUnits * SOLO_RATE;
@@ -418,13 +428,14 @@ export default function SchedulerPage() {
       sharedUnits,
       soloUnits,
       tenHourUnits,
-      hDays,
+      holidayDates,
       sharedPayAmt,
       soloPayAmt,
       tenHourPayAmt,
       holidayPayAmt,
       totalPayAmt
     ) => {
+      const hDays = holidayDates.length;
       const lines = [empName, ''];
       if (sharedUnits > 0 || soloUnits > 0 || tenHourUnits > 0 || hDays > 0) {
         if (sharedUnits > 0) {
@@ -438,7 +449,8 @@ export default function SchedulerPage() {
         }
         if (hDays > 0) {
           lines.push('Holiday extra');
-          lines.push(`₱150 × ${hDays} days = ₱${holidayPayAmt.toLocaleString()}`);
+          const dates = holidayDates.map((date) => date.slice(5).replace('-', '/')).join(', ');
+          lines.push(`₱150 × ${hDays} days = ₱${holidayPayAmt.toLocaleString()} (${dates})`);
         }
         lines.push('');
         lines.push(`Total = ₱${totalPayAmt.toLocaleString()}`);
@@ -455,7 +467,7 @@ export default function SchedulerPage() {
       janiceSharedUnits,
       janiceSoloUnits,
       janiceTenHourUnits,
-      jHoliday,
+      janiceHolidayDates,
       janiceSharedPay,
       janiceSoloPay,
       janiceTenHourPay,
@@ -467,7 +479,7 @@ export default function SchedulerPage() {
       berlynSharedUnits,
       berlynSoloUnits,
       berlynTenHourUnits,
-      bHoliday,
+      berlynHolidayDates,
       berlynSharedPay,
       berlynSoloPay,
       berlynTenHourPay,
@@ -481,7 +493,7 @@ export default function SchedulerPage() {
           thirdSharedUnits,
           thirdSoloUnits,
           thirdTenHourUnits,
-          tHoliday,
+          thirdHolidayDates,
           thirdSharedPay,
           thirdSoloPay,
           thirdTenHourPay,
@@ -562,7 +574,6 @@ export default function SchedulerPage() {
       }),
     [employees]
   );
-  const thirdEmployeeName = thirdEmployee?.english_name || 'Employee 3';
 
   const employeeNameById = useMemo(() => {
     const m = new Map();
@@ -1586,7 +1597,11 @@ export default function SchedulerPage() {
         <Input
           type="date"
           value={payrollStartDate}
-          onChange={(e) => setPayrollStartDate(e.target.value)}
+          onChange={(e) => {
+            setPayrollStartDate(e.target.value);
+            setPayrollResult(null);
+            setPayrollError('');
+          }}
         />
       </div>
       {payrollStartDate &&
@@ -1609,131 +1624,35 @@ export default function SchedulerPage() {
                 Pay period: {payrollStartDate} ~ {endDate}
               </div>
               <div>Pay date: {payDate}</div>
+              <div>
+                Holidays: {holidays
+                  ? Array.from(holidays.keys())
+                      .filter((date) => date >= payrollStartDate && date <= endDate)
+                      .map((date) => date.slice(5).replace('-', '/'))
+                      .join(', ') || '없음'
+                  : '불러오는 중…'}
+              </div>
             </div>
           );
         })()}
       <div className="text-sm" style={{ color: 'var(--text-muted)', fontWeight: 800 }}>
-        Holiday days (₱150/day)
+        Holiday extra (₱150 per worked holiday, automatic)
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
-        <div>
-          <label
-            style={{
-              color: 'white',
-              fontWeight: 900,
-              fontSize: 12,
-              display: 'block',
-              marginBottom: 4,
-            }}
-          >
-            Janice
-          </label>
-          <select
-            value={janiceHolidayDays}
-            onChange={(e) => setJaniceHolidayDays(Number(e.target.value))}
-            style={{
-              width: '100%',
-              height: 44,
-              borderRadius: 14,
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: 'rgba(255,255,255,0.06)',
-              color: 'white',
-              fontWeight: 900,
-              padding: '0 14px',
-            }}
-          >
-            {HOLIDAY_DAY_OPTIONS.map((opt) => (
-              <option
-                key={opt.value}
-                value={opt.value}
-                style={{ background: '#1a1a2e', color: 'white' }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label
-            style={{
-              color: 'white',
-              fontWeight: 900,
-              fontSize: 12,
-              display: 'block',
-              marginBottom: 4,
-            }}
-          >
-            Berlyn
-          </label>
-          <select
-            value={berlynHolidayDays}
-            onChange={(e) => setBerlynHolidayDays(Number(e.target.value))}
-            style={{
-              width: '100%',
-              height: 44,
-              borderRadius: 14,
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: 'rgba(255,255,255,0.06)',
-              color: 'white',
-              fontWeight: 900,
-              padding: '0 14px',
-            }}
-          >
-            {HOLIDAY_DAY_OPTIONS.map((opt) => (
-              <option
-                key={opt.value}
-                value={opt.value}
-                style={{ background: '#1a1a2e', color: 'white' }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label
-            style={{
-              color: 'white',
-              fontWeight: 900,
-              fontSize: 12,
-              display: 'block',
-              marginBottom: 4,
-            }}
-          >
-            {thirdEmployeeName}
-          </label>
-          <select
-            value={thirdHolidayDays}
-            onChange={(e) => setThirdHolidayDays(Number(e.target.value))}
-            style={{
-              width: '100%',
-              height: 44,
-              borderRadius: 14,
-              border: '1px solid rgba(255,255,255,0.16)',
-              background: 'rgba(255,255,255,0.06)',
-              color: 'white',
-              fontWeight: 900,
-              padding: '0 14px',
-            }}
-          >
-            {HOLIDAY_DAY_OPTIONS.map((opt) => (
-              <option
-                key={opt.value}
-                value={opt.value}
-                style={{ background: '#1a1a2e', color: 'white' }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      {holidayError && <div role="alert" style={{ color: '#ef4444' }}>{holidayError}</div>}
       <Button
         variant="primary"
         size="sm"
         onClick={async () => {
-          const result = await calculatePayroll(payrollStartDate);
-          if (result) {
+          if (payrollCalculating) return;
+          setPayrollError('');
+          setPayrollResult(null);
+          setPayrollCalculating(true);
+          try {
+            const result = await calculatePayroll(payrollStartDate);
+            if (!result) {
+              setPayrollError((current) => current || '급여를 계산하지 못했습니다. 직원과 근무 기록을 확인해 주세요.');
+              return;
+            }
             setPayrollExpenseExists(false);
             setPayrollExpenseChecking(true);
             setPayrollResult(result);
@@ -1767,16 +1686,20 @@ export default function SchedulerPage() {
             } finally {
               setPayrollExpenseChecking(false);
             }
+          } finally {
+            setPayrollCalculating(false);
           }
         }}
-        disabled={!payrollStartDate || busy || loading}
+        disabled={!payrollStartDate || !holidays || busy || loading || payrollExpenseChecking || payrollCalculating}
         style={{ width: '100%', whiteSpace: 'nowrap', justifyContent: 'center' }}
       >
-        Calculate 14-day Payroll
+        {payrollCalculating ? 'Calculating…' : 'Calculate 14-day Payroll'}
       </Button>
+      {payrollError && <div role="alert" style={{ color: '#ef4444' }}>{payrollError}</div>}
       {payrollResult && (
         <>
           <div
+            ref={payrollResultRef}
             style={{
               fontWeight: 1000,
               letterSpacing: '0.06em',
@@ -2532,6 +2455,7 @@ export default function SchedulerPage() {
                     );
                   })();
                   const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
+                  const holiday = holidays?.get(cell.dateKey);
                   const selected = selectedDateKey === cell.dateKey;
                   const dragging = dragOverDateKey === cell.dateKey;
                   return (
@@ -2585,8 +2509,9 @@ export default function SchedulerPage() {
                             fontSize: isMobile ? 10 : 14,
                             lineHeight: isMobile ? 1 : undefined,
                             letterSpacing: isMobile ? 0 : '0.04em',
-                            color: weekend ? 'var(--gold-soft)' : 'var(--text-main)',
+                            color: holiday ? '#ef4444' : weekend ? 'var(--gold-soft)' : 'var(--text-main)',
                           }}
+                          title={holiday?.name}
                         >
                           {cell.dayNum}
                         </div>
@@ -2682,9 +2607,10 @@ export default function SchedulerPage() {
           <div className="scheduler-fullscreen-grid">
             {grid.filter((cell) => cell.kind !== 'blank').map((cell) => {
               const list = filterVisibleSchedules(getDayList(cell.dateKey));
+              const holiday = holidays?.get(cell.dateKey);
               return (
                 <div key={cell.key} className="scheduler-fullscreen-day">
-                  <div className="scheduler-fullscreen-date">
+                  <div className="scheduler-fullscreen-date" style={holiday ? { color: '#ef4444' } : undefined} title={holiday?.name}>
                     {cell.dayNum} {dowLabels[cell.date.getDay()]}
                   </div>
                   {list.length === 0 ? (
