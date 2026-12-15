@@ -100,6 +100,32 @@ export default function ProductListTable({
     setDeleteTarget(code);
   };
 
+  const copyCode = async (code) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast('Code copied.');
+          return;
+        } catch {
+          // Fall back when clipboard permissions are unavailable.
+        }
+      }
+      const input = document.createElement('textarea');
+      input.value = code;
+      input.style.position = 'fixed';
+      input.style.left = '-9999px';
+      document.body.appendChild(input);
+      input.select();
+      const copied = document.execCommand('copy');
+      input.remove();
+      if (!copied) throw new Error('Copy failed');
+      showToast('Code copied.');
+    } catch {
+      showToast('Could not copy code.');
+    }
+  };
+
   const totalCodes = filtered.length;
   const totalQty = filtered.reduce((sum, p) => {
     const row = Array.isArray(p.sizes) ? p.sizes : [];
@@ -193,13 +219,20 @@ export default function ProductListTable({
               Slim fit
             </span>
           ) : null}
-          <span
-            className={`underline decoration-dotted underline-offset-2 ${
-              isOutOfStock ? 'text-[#ef4444]' : 'text-[var(--gold-soft)]'
-            }`}
+          <button
+            type="button"
+            className="underline decoration-dotted underline-offset-2"
+            title={`Copy ${p.code}`}
+            aria-label={`Copy product code ${p.code}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              copyCode(p.code);
+            }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: 0, border: 0, background: 'transparent', color: '#fff', cursor: 'pointer', font: 'inherit' }}
           >
             {p.code}
-          </span>
+            <span aria-hidden="true">📋</span>
+          </button>
         </div>
       ),
       name: p.nameKo && p.nameKo.trim() ? p.nameKo : fallbackName || '-',
