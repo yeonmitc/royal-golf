@@ -68,10 +68,14 @@ export default function ProductLookup({
   const { data: allCodeParts = [] } = useCodeParts();
   const mixColorOptions = allCodeParts.filter((part) => part.group === 'color' && String(part.label || '').toLowerCase() !== 'mix');
   const isMixColor = String(prod?.colorCode || '').toUpperCase() === 'MX';
+  const usesMixColorsAsSizes = isMixColor && !['TP', 'BT', 'GG', 'DR', 'SH'].includes(String(prod?.typeCode || '').toUpperCase());
   const singleColor = !isMixColor && ((allCodeParts.find((part) => part.group === 'color' && String(part.code).toUpperCase() === String(prod?.colorCode || '').toUpperCase())
     || (codePartsSeed.color || []).find((part) => String(part.code).toUpperCase() === String(prod?.colorCode || '').toUpperCase()))?.label?.trim()
     || ({ YW: 'Yellow' })[String(prod?.colorCode || '').toUpperCase()]);
   const displayColors = isMixColor ? (prod?.mixColors || []) : singleColor ? [singleColor] : [];
+  const sortedMixColors = usesMixColorsAsSizes
+    ? [...displayColors].sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase(), 'en'))
+    : [];
 
   useEffect(() => {
     if (!edit) setShowAdminPricing(false);
@@ -857,16 +861,19 @@ export default function ProductLookup({
                     marginBottom: 5,
                   }}
                 >
-                  {sizes.map((s) => (
-                    <div key={`${s.size}-${s.qty}`} style={{ minWidth: 0 }}>
-                      <div className="text-center text-[11px] text-[var(--text-muted)]" style={{ minHeight: prod.slimFix ? 36 : undefined }}>
-                        {prod.slimFix ? <>
+                  {sizes.map((s, index) => {
+                    const mixColor = usesMixColorsAsSizes && s.size !== 'Free' ? sortedMixColors[index] : null;
+                    const replacement = usesMixColorsAsSizes ? mixColor : (prod.slimFix ? s.slimDisplay : null);
+                    return (
+                      <div key={`${s.size}-${s.qty}`} style={{ minWidth: 0 }}>
+                      <div className="text-center text-[11px] text-[var(--text-muted)]" style={{ minHeight: replacement ? 36 : undefined }}>
+                        {replacement ? <>
                           <div style={{ whiteSpace: 'nowrap', fontSize: 10 }}>
-                            <span style={{ textDecoration: s.slimDisplay ? 'line-through' : 'none' }}>{s.display}</span>
-                            {s.slimDisplay && <span style={{ color: 'var(--gold)', fontWeight: 700 }}> →</span>}
+                            <span style={{ textDecoration: 'line-through' }}>{s.display}</span>
+                            <span style={{ color: 'var(--gold)', fontWeight: 700 }}> →</span>
                           </div>
                           <div style={{ color: 'var(--gold)', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                            {s.slimDisplay || '\u00a0'}
+                            {replacement}
                           </div>
                         </> : s.display}
                       </div>
@@ -882,8 +889,9 @@ export default function ProductLookup({
                           setQty(s.size, v);
                         }}
                       />
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
                 {showEditToggle && (
                   <div
