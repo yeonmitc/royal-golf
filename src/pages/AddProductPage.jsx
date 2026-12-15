@@ -681,6 +681,7 @@ export default function AddProductPage() {
                   </div>
                   <ColorTileGrid
                     colors={colorOptions.filter((item) => item.label?.toLowerCase() !== 'mix')}
+                    sortAlphabetically
                     selectedColors={mixColors}
                     maxSelections={mixColorCount}
                     compact
