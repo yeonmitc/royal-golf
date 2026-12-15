@@ -939,6 +939,7 @@ export default function ProductLookup({
                   </div>
                   <ColorTileGrid
                     colors={mixColorOptions.length > 0 ? mixColorOptions : (codePartsSeed.color || []).filter((part) => String(part.label || '').toLowerCase() !== 'mix')}
+                    sortAlphabetically
                     selectedColors={localMixColors}
                     maxSelections={localMixColorCount}
                     compact
@@ -996,6 +997,7 @@ export default function ProductLookup({
                       </div>
                       <ColorTileGrid
                         colors={mixColorOptions.length > 0 ? mixColorOptions : (codePartsSeed.color || []).filter((part) => String(part.label || '').toLowerCase() !== 'mix')}
+                        sortAlphabetically
                         selectedColors={localMixColors}
                         maxSelections={localMixColorCount}
                         compact

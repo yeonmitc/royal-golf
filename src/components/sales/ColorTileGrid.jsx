@@ -3,9 +3,10 @@ import { colorValue, useColorPalette } from '../../features/colors/colorPalette'
 const priority = ['white', 'black', 'navy', 'beige', 'lightgray', 'darkgray'];
 const normalize = (value) => String(value || '').toLowerCase().replace(/[\s._-]/g, '');
 
-export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSelections = 1, compact = false, disableAtMax = true, buttonStyle, containerStyle }) {
+export default function ColorTileGrid({ colors, selectedColors, onToggle, maxSelections = 1, compact = false, disableAtMax = true, buttonStyle, containerStyle, sortAlphabetically = false }) {
   const palette = useColorPalette();
   const ordered = [...colors].sort((a, b) => {
+    if (sortAlphabetically) return String(a.label || '').localeCompare(String(b.label || ''), 'en', { sensitivity: 'base' });
     const left = priority.indexOf(normalize(a.label));
     const right = priority.indexOf(normalize(b.label));
     if (left !== right) return (left < 0 ? 100 : left) - (right < 0 ? 100 : right);
