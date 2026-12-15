@@ -10,8 +10,9 @@ import ProductListTable from '../features/products/components/ProductListTable';
 import ProductLookup from '../features/products/components/ProductLookup';
 import { useProductInventoryList } from '../features/products/productHooks';
 import { readStalePhotoData, STALE_PHOTO_CODES_UPDATED_EVENT } from '../features/products/stalePhotoCodes';
-import { getSalesQuantitiesForLastSixMonths } from '../features/products/leastSoldProducts';
+import { getSalesQuantitiesAllTime, getSalesQuantitiesForLastSixMonths } from '../features/products/leastSoldProducts';
 import { useAdminStore } from '../store/adminStore';
+import { getSizeOptionsByCode } from '../utils/sizeMapper';
 
 const TYPE_FILTERS = [
   { label: 'Top', code: 'TP' },
@@ -21,11 +22,24 @@ const TYPE_FILTERS = [
   { label: 'Bag', code: 'BG' },
   { label: 'Belt', code: 'BL' },
 ];
-
+const CATEGORY_FILTERS = [
+  { label: 'Golf', code: 'G' },
+  { label: 'Luxury', code: 'L' },
+  { label: 'Shop', code: 'S' },
+];
+const GENDER_FILTERS = [
+  { label: 'Man', code: 'M' },
+  { label: 'Woman', code: 'W' },
+  { label: 'Acc', code: 'A' },
+];
 export default function InventoryPage() {
   const [gender, setGender] = useState(''); // '', 'M', 'W', 'A', 'U'
   const [category, setCategory] = useState('');
   const [productType, setProductType] = useState('');
+  const [popularOnly, setPopularOnly] = useState(false);
+  const [popularQuantities, setPopularQuantities] = useState(null);
+  const [popularLoading, setPopularLoading] = useState(false);
+  const [popularError, setPopularError] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalCode, setModalCode] = useState('');
   const [editMode, setEditMode] = useState(false);
@@ -58,6 +72,25 @@ export default function InventoryPage() {
     setSearchQ('');
   };
 
+  const togglePopular = async () => {
+    if (popularLoading) return;
+    if (popularOnly) {
+      setPopularOnly(false);
+      return;
+    }
+    setPopularLoading(true);
+    setPopularError(false);
+    setPopularQuantities(null);
+    setPopularOnly(true);
+    try {
+      setPopularQuantities(await getSalesQuantitiesAllTime());
+    } catch {
+      setPopularError(true);
+    } finally {
+      setPopularLoading(false);
+    }
+  };
+
   const toggleNotSold = async () => {
     if (notSoldLoading) return;
     if (onlyNotSold) {
@@ -88,11 +121,27 @@ export default function InventoryPage() {
   }, []);
 
   const filteredProducts = useMemo(() => {
+    const getAvailableStock = (product) => {
+      const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+      if (sizes.length === 0) return Number(product.totalStock ?? 0) || 0;
+      const allowed = new Set(getSizeOptionsByCode(product.code).map((option) => String(option.key || '').toUpperCase()));
+      return sizes.reduce((total, size) => {
+        const key = String(size.sizeDisplay || size.size || '').toUpperCase();
+        return allowed.has(key) ? total + (Number(size.stockQty) || 0) : total;
+      }, 0);
+    };
     let filtered = gender ? allProducts.filter((p) => p.genderCode === gender) : allProducts;
     if (category) filtered = filtered.filter((p) => p.categoryCode === category);
     if (productType) filtered = filtered.filter((p) => p.typeCode === productType);
+    if (popularOnly) {
+      if (!popularQuantities) return [];
+      return filtered
+        .filter((product) => getAvailableStock(product) > 0 && (popularQuantities.get(product.code) || 0) > 0)
+        .sort((a, b) => (popularQuantities.get(b.code) || 0) - (popularQuantities.get(a.code) || 0) || a.code.localeCompare(b.code))
+        .slice(0, 10);
+    }
     if (onlyNotSold) {
-      filtered = filtered.filter((product) => Number(product.totalStock || 0) > 0);
+      filtered = filtered.filter((product) => getAvailableStock(product) > 0);
       filtered = [...filtered].sort((a, b) => {
         const aQty = recentSoldQuantities?.get(a.code) || 0;
         const bQty = recentSoldQuantities?.get(b.code) || 0;
@@ -125,29 +174,21 @@ export default function InventoryPage() {
                 .toLowerCase()
             : '';
           const inSizes = sizeText.includes(q);
-          return inCode || inName || inSizes;
+          const inCategory = CATEGORY_FILTERS.some(({ label, code }) => p.categoryCode === code && label.toLowerCase().includes(q));
+          const inGender = GENDER_FILTERS.some(({ label, code }) => p.genderCode === code && label.toLowerCase().includes(q));
+          const inType = TYPE_FILTERS.some(({ label, code }) => p.typeCode === code && label.toLowerCase().includes(q));
+          return inCode || inName || inSizes || inCategory || inGender || inType;
         });
       }
-      return filtered;
     }
     if (onlyNotSold) return filtered;
     if (onlyZeroStock) {
-      filtered = filtered.filter(
-        (p) =>
-          (p.totalStock || 0) === 0 &&
-          Array.isArray(p.sizes) &&
-          p.sizes.length > 0
-      );
+      filtered = filtered.filter((p) => getAvailableStock(p) <= 0);
     } else {
-      filtered = filtered.filter(
-        (p) =>
-          (p.totalStock || 0) > 0 ||
-          !Array.isArray(p.sizes) ||
-          p.sizes.length === 0
-      );
+      filtered = filtered.filter((p) => getAvailableStock(p) > 0);
     }
     return filtered;
-  }, [allProducts, gender, category, productType, searchApplied, onlyZeroStock, onlyNotSold, recentSoldQuantities]);
+  }, [allProducts, gender, category, productType, popularOnly, popularQuantities, searchApplied, onlyZeroStock, onlyNotSold, recentSoldQuantities]);
 
   return (
     <div className="page-root">
@@ -196,7 +237,7 @@ export default function InventoryPage() {
             {TYPE_FILTERS.map(({ label, code }) => (
               <Button key={label} variant={code && productType === code ? 'primary' : 'outline'} size="sm" aria-pressed={Boolean(code && productType === code)} disabled={!code} onClick={() => setProductType(productType === code ? '' : code)}>{label}</Button>
             ))}
-            <Button variant={gender === 'U' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'U'} onClick={() => setGender(gender === 'U' ? '' : 'U')}>Unisex</Button>
+            <Button variant={popularOnly ? 'primary' : 'outline'} size="sm" aria-pressed={popularOnly} disabled={popularLoading} onClick={togglePopular}>{popularLoading ? 'Popular...' : 'Popular'}</Button>
           </div>
           <div
             style={{
@@ -294,9 +335,9 @@ export default function InventoryPage() {
         </div>
         <ProductListTable
           products={filteredProducts}
-          isLoading={isLoading}
-          isError={isError}
-          error={error}
+          isLoading={isLoading || (popularOnly && popularLoading)}
+          isError={isError || (popularOnly && popularError)}
+          error={popularError ? 'Could not load sales.' : error}
           stalePhotoCodes={stalePhotoCodes}
           onSelect={(p) => {
             setModalCode(p.code);
@@ -304,7 +345,6 @@ export default function InventoryPage() {
           }}
         />
       </Card>
-
       <Modal
         open={modalOpen}
         title="Product Detail"
