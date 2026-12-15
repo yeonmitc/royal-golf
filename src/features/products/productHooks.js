@@ -11,6 +11,7 @@ import {
   upsertProduct,
   updateProductMixColors,
   updateInventoryQuantities,
+  toggleSlimFix,
   updateInventoryStatus,
   batchUpdateInventoryStatus,
   resetAllInventoryStatus,
@@ -249,6 +250,20 @@ export function useUpdateInventoryMutation() {
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['products', 'withInventory', vars.code] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
+    },
+  });
+}
+
+export function useToggleSlimFixMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ['products', 'slimFix'],
+    mutationFn: toggleSlimFix,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+      ]);
     },
   });
 }

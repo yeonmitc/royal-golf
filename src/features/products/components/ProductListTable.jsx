@@ -168,7 +168,7 @@ export default function ProductListTable({
       id: p.code,
       style: isOutOfStock ? { color: '#ef4444' } : undefined,
       code: (
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           {(!isOutOfStock || !stalePhotoCodes?.has(p.code)) && (
             <img
               src={thumbUrl || fallbackUrl}
@@ -188,6 +188,11 @@ export default function ProductListTable({
               }}
             />
           )}
+          {p.slimFix ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '5px 12px', borderRadius: 999, background: 'var(--gold)', color: '#000', fontSize: 12, fontWeight: 700, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+              Slim fit
+            </span>
+          ) : null}
           <span
             className={`underline decoration-dotted underline-offset-2 ${
               isOutOfStock ? 'text-[#ef4444]' : 'text-[var(--gold-soft)]'

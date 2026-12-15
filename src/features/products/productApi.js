@@ -164,6 +164,7 @@ function normalizeProductRow(r) {
     salePricePhp: Number(r.salePricePhp ?? r.sale_price_php ?? r.sale_price ?? 0) || 0,
     totalStock: Number(r.totalStock ?? r.total_stock ?? 0) || 0,
     freeGift: Boolean(r.freeGift ?? r.free_gift ?? false),
+    slimFix: Boolean(r.slimFix ?? r.slim_fix ?? false),
     archived: Boolean(r.archived ?? r.is_archived ?? false),
     archivedAt: r.archivedAt ?? r.archived_at ?? null,
     photoPath: r.photoPath ?? r.photo_path ?? null,
@@ -419,7 +420,7 @@ export async function getProductInventoryList() {
   try {
     const [productsRaw, inventoriesRaw, errorStocksRaw] = await Promise.all([
       sbSelect('products', {
-        select: 'code,name,sale_price,free_gift,no,kprice,photo_path,photo_updated_at,mix_colors',
+        select: 'code,name,sale_price,free_gift,no,kprice,photo_path,photo_updated_at,mix_colors,slim_fix',
         order: { column: 'code', ascending: true },
       }),
       sbSelect('inventories', {
@@ -1155,6 +1156,20 @@ export async function updateInventoryQuantities(code, sizeQtyMap) {
   });
   const row = invRows?.[0];
   return { code: c, totalStock: sumInventoriesRow(row, c) };
+}
+
+export async function toggleSlimFix({ code, currentValue }) {
+  requireAdminOrThrow();
+  const nextValue = !currentValue;
+  const updated = await sbUpdate('products', { slim_fix: nextValue }, {
+    filters: [
+      { column: 'code', op: 'eq', value: String(code || '').trim() },
+      { column: 'slim_fix', op: 'eq', value: String(Boolean(currentValue)) },
+    ],
+    returning: 'representation',
+  });
+  if (!Array.isArray(updated) || updated.length !== 1) throw new Error('SLIM_FIX_STATE_CHANGED');
+  return nextValue;
 }
 
 export async function getNextSerialForPrefix(prefix) {

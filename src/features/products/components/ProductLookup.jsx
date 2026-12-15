@@ -9,6 +9,7 @@ import { useCodeParts } from '../../codes/codeHooks';
 import {
   useProductWithInventory,
   useUpdateInventoryMutation,
+  useToggleSlimFixMutation,
   useUpsertProductMutation,
   useUpdateProductMixColorsMutation,
   useRenameProductCodeMutation,
@@ -21,6 +22,8 @@ import { normalizeAppError } from '../../../utils/errorHandler';
 import { validateProductCode, isProductCodeExists } from '../productApi';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
 import { getPhotoPublicUrl } from '../../../db/supabaseRest';
+
+const SLIM_SIZE_TARGET = { M: 'S', L: 'M', XL: 'L', '2XL': 'XL', '3XL': '2XL', '4XL': '3XL', '5XL': '4XL' };
 
 export default function ProductLookup({
   code,
@@ -59,6 +62,7 @@ export default function ProductLookup({
   const [localP3price, setLocalP3price] = useState('');
 
   const [sizeChanges, setSizeChanges] = useState({});
+  const [isApplyingSlimFix, setIsApplyingSlimFix] = useState(false);
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [showAdminPricing, setShowAdminPricing] = useState(false);
   const { data: allCodeParts = [] } = useCodeParts();
@@ -82,6 +86,7 @@ export default function ProductLookup({
   }, [edit, prod]);
 
   const { mutateAsync: updateInv, isPending: isInvPending } = useUpdateInventoryMutation();
+  const { mutateAsync: toggleSlimFix } = useToggleSlimFixMutation();
   const { mutateAsync: upsertProd, isPending: isProdPending } = useUpsertProductMutation();
   const { mutateAsync: updateMixColors, isPending: isColorPending } = useUpdateProductMixColorsMutation();
   const { mutateAsync: renameCode, isPending: isRenamePending } = useRenameProductCodeMutation();
@@ -157,23 +162,49 @@ export default function ProductLookup({
   const sizes = useMemo(() => {
     const codeForSize = String(prod?.code || code || '').trim();
     const sizeOpts = getSizeOptionsByCode(codeForSize);
+    const labels = new Map(sizeOpts.map((opt) => [opt.key, opt.label]));
     const bySize = new Map(
       (prod?.inventory || []).map((r) => [String(r.size || 'Free').trim(), r])
     );
     return sizeOpts.map((opt) => {
       const r = bySize.get(opt.key);
+      const slimDisplay = labels.get(SLIM_SIZE_TARGET[opt.key]) || null;
       return r
         ? {
             size: r.size ?? opt.key,
             display: opt.label,
+            slimDisplay,
             qty: typeof r.stockQty === 'number' ? r.stockQty : Number(r.stockQty ?? 0) || 0,
           }
-        : { size: opt.key, display: opt.label, qty: 0 };
+        : { size: opt.key, display: opt.label, slimDisplay, qty: 0 };
     });
   }, [prod, code]);
 
   function setQty(size, val) {
     setSizeChanges((prev) => ({ ...prev, [size]: String(val).trim() === '' ? 0 : Number(val) }));
+  }
+
+  async function handleSlimFix() {
+    if (!isAdmin || isApplyingSlimFix || isPending || !prod) return;
+    if (Object.keys(sizeChanges).length) {
+      showToast('Save stock edits before changing Slim fit.');
+      return;
+    }
+    setIsApplyingSlimFix(true);
+    try {
+      const enabled = await toggleSlimFix({ code: prod.code, currentValue: prod.slimFix });
+      await refetch();
+      showToast(enabled ? 'Slim fit enabled.' : 'Slim fit disabled.');
+    } catch (error) {
+      if (String(error?.message || error) === 'SLIM_FIX_STATE_CHANGED') {
+        await refetch();
+        showToast('Slim fit changed elsewhere. Current state refreshed.');
+      } else {
+        showToastTyped(normalizeAppError(error, { code: 'PRODUCT_UPDATE_FAILED', fallbackMessage: 'Slim fit could not be saved.' }));
+      }
+    } finally {
+      setIsApplyingSlimFix(false);
+    }
   }
 
   function handleMainCodeChange(val) {
@@ -424,9 +455,14 @@ export default function ProductLookup({
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
                   color: 'var(--text-main)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
                 Product Lookup
+                {prod?.slimFix && <span style={{ display: 'inline-flex', padding: '4px 9px', borderRadius: 999, background: 'var(--gold)', color: '#000', fontSize: 11, fontWeight: 700, letterSpacing: 0, textTransform: 'none' }}>Slim fit</span>}
               </div>
             </div>
             <div className="flex gap-2" style={{ marginTop: 12 }}>
@@ -605,20 +641,6 @@ export default function ProductLookup({
               </div>
             </div>
           )}
-
-          {(() => {
-            const last = sessionStorage.getItem('lastLookupCode') || '';
-            if (!last) return null;
-            return (
-              <div
-                className="text-[11px]"
-                style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 8 }}
-              >
-                Last updated:{' '}
-                <span style={{ color: 'var(--gold-soft)', fontWeight: 700 }}>{last}</span>
-              </div>
-            );
-          })()}
 
           {prod && (
             <>
@@ -836,9 +858,17 @@ export default function ProductLookup({
                   }}
                 >
                   {sizes.map((s) => (
-                    <div key={s.size} style={{ minWidth: 0 }}>
-                      <div className="text-center text-[11px] text-[var(--text-muted)]">
-                        {s.display}
+                    <div key={`${s.size}-${s.qty}`} style={{ minWidth: 0 }}>
+                      <div className="text-center text-[11px] text-[var(--text-muted)]" style={{ minHeight: prod.slimFix ? 36 : undefined }}>
+                        {prod.slimFix ? <>
+                          <div style={{ whiteSpace: 'nowrap', fontSize: 10 }}>
+                            <span style={{ textDecoration: s.slimDisplay ? 'line-through' : 'none' }}>{s.display}</span>
+                            {s.slimDisplay && <span style={{ color: 'var(--gold)', fontWeight: 700 }}> →</span>}
+                          </div>
+                          <div style={{ color: 'var(--gold)', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                            {s.slimDisplay || '\u00a0'}
+                          </div>
+                        </> : s.display}
                       </div>
                       <Input
                         label={null}
@@ -917,7 +947,7 @@ export default function ProductLookup({
                   </Button>
                 </div>
               )}
-              {(isMixColor || displayColors.length > 0) && !edit && (
+              {(isMixColor || displayColors.length > 0 || isAdmin) && !edit && (
                 <div style={{ marginTop: 20 }}>
                   {!isMixColor || !colorSettingOpen ? (
                     <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
@@ -934,9 +964,14 @@ export default function ProductLookup({
                           </div>
                         )}
                       </div>
-                      {isMixColor && <Button variant="outline" size="sm" onClick={() => setColorSettingOpen(true)} style={{ minWidth: 156 }}>
-                        Color Setting
-                      </Button>}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {isAdmin && <Button variant={prod.slimFix ? 'primary' : 'outline'} size="sm" style={{ minWidth: 122, whiteSpace: 'nowrap' }} aria-pressed={Boolean(prod.slimFix)} disabled={isApplyingSlimFix || isPending} onClick={handleSlimFix}>
+                          {isApplyingSlimFix ? 'Saving...' : 'Slim fix'}
+                        </Button>}
+                        {isMixColor && <Button variant="outline" size="sm" onClick={() => setColorSettingOpen(true)} style={{ minWidth: 156 }}>
+                          Color Setting
+                        </Button>}
+                      </div>
                     </div>
                   ) : (
                     <div>

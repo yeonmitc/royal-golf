@@ -324,3 +324,8 @@ export function formatSizeDisplay(productCode: string, sizeKey: string): string 
 
 ### 3) 백엔드/DB 연동 주의사항 (Checklist)
 * `4XL` ~ `8XL` 사이즈가 추가되는 상의/하의의 경우, 상단에 기재된 DB SQL을 통해 `size_std` ENUM 타입 및 `inventories` 테이블 컬럼(`"4xl"`, `"5xl"` 등) 및 `inv_apply_delta` 함수를 먼저 최신화해야 합니다.
+
+### 4) Slim fix (관리자 토글)
+* 상품 상세의 Colors 옆에 관리자 전용 `Slim fix` 토글 버튼을 표시합니다. 눌러 `products.slim_fix`를 false↔true로 저장하며, true일 때는 노란 채움과 눌림 상태로 표시합니다.
+* 버튼은 `products.slim_fix`만 변경합니다. `inventories`의 사이즈별 수량은 변경하지 않습니다. true일 때 표시 라벨만 M→S, L→M, XL→L, 2XL→XL, 3XL→2XL, 4XL→3XL, 5XL→4XL로 매핑합니다. 각 칸의 윗줄에는 기존 라벨 취소선과 노란 화살표, 아랫줄에는 변경된 사이즈를 표시합니다. S와 6XL 이상 및 Free는 그대로 표시합니다.
+* 적용된 상품만 Product List의 사진·코드 옆과 상품 상세의 `Product Lookup` 제목 옆에 노란 배경과 검정 글자의 `Slim fit` 태그를 표시합니다.
