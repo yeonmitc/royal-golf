@@ -274,22 +274,29 @@ export default function SchedulerPage() {
                 filters: [{ column: 'category_id', op: 'eq', value: salaryCategoryId }],
               })
             : [];
-          setPaidPeriods(
-            data
-              .filter((period) => {
-                const range = `${period.period_start.slice(5).replace('-', '/')}-${period.period_end.slice(5).replace('-', '/')}`;
-                const legacyRange = `${period.period_start.slice(5).replace('-', '/')} - ${period.period_end.slice(5).replace('-', '/')}`;
-                return salaryExpenses.some((expense) =>
-                  expense.expense_date === period.period_start &&
-                  (expense.title?.startsWith(range) || expense.title?.startsWith(legacyRange))
-                );
-              })
-              .map((r) => ({
-                payDate: r.pay_date,
-                startDate: r.period_start,
-                endDate: r.period_end,
-              }))
+          const validPaidPeriods = data
+            .filter((period) => {
+              const range = `${period.period_start.slice(5).replace('-', '/')}-${period.period_end.slice(5).replace('-', '/')}`;
+              const legacyRange = `${period.period_start.slice(5).replace('-', '/')} - ${period.period_end.slice(5).replace('-', '/')}`;
+              return salaryExpenses.some((expense) =>
+                expense.expense_date === period.period_start &&
+                (expense.title?.startsWith(range) || expense.title?.startsWith(legacyRange))
+              );
+            })
+            .map((r) => ({
+              payDate: r.pay_date,
+              startDate: r.period_start,
+              endDate: r.period_end,
+            }));
+          setPaidPeriods(validPaidPeriods);
+          const latestEndDate = validPaidPeriods.reduce(
+            (latest, period) => period.endDate > latest ? period.endDate : latest, ''
           );
+          if (latestEndDate) {
+            const nextStartDate = new Date(`${latestEndDate}T00:00:00Z`);
+            nextStartDate.setUTCDate(nextStartDate.getUTCDate() + 1);
+            setPayrollStartDate((current) => current || nextStartDate.toISOString().slice(0, 10));
+          }
         }
         setPaidPeriodsLoaded(true);
       })
