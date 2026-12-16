@@ -1850,16 +1850,32 @@ export default function SchedulerPage() {
           <div style={{ display: 'grid', gap: 10 }}>
             {Object.keys(payrollResult.employees).map((name) => (
               <div key={name} style={{ display: 'grid', gap: 6 }}>
-                <strong>{name} — Additional Pay</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <strong>{name} — Additional Pay</strong>
+                  <button
+                    type="button"
+                    aria-label={`Add ${name} pay item`}
+                    onClick={() => setPayrollExtras((current) => ({
+                      ...current, [name]: [...(current[name] || []), { description: '', amount: '' }],
+                    }))}
+                    style={{ width: 28, height: 28, flex: '0 0 28px', borderRadius: '50%', border: '1px solid var(--gold-soft)', background: 'transparent', color: 'var(--gold-soft)', fontSize: 20, lineHeight: 1, cursor: 'pointer' }}
+                  >+
+                  </button>
+                </div>
                 {(payrollExtras[name] || []).map((extra, index) => (
-                  <div key={index} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 100px auto', gap: 6 }}>
-                    <input
+                  <div key={index} style={{ display: 'grid', gridTemplateColumns: '110px minmax(0, 1fr) auto', gap: 6 }}>
+                    <select
                       aria-label={`${name} description ${index + 1}`}
-                      placeholder="Description (e.g. OT, Bonus)"
                       value={extra.description}
                       onChange={(e) => updatePayrollExtra(name, index, 'description', e.target.value)}
-                      style={{ minWidth: 0 }}
-                    />
+                      style={{ minWidth: 0, width: '100%', background: '#171722', color: 'white', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8 }}
+                    >
+                      <option value="">Select item</option>
+                      <option value="OT">OT</option>
+                      <option value="Bonus">Bonus</option>
+                      <option value="Tip">Tip</option>
+                      <option value="GoodJob">GoodJob</option>
+                    </select>
                     <input
                       aria-label={`${name} pesos ${index + 1}`}
                       type="number"
@@ -1880,9 +1896,6 @@ export default function SchedulerPage() {
                     }))}>×</Button>
                   </div>
                 ))}
-                <Button variant="outline" size="sm" onClick={() => setPayrollExtras((current) => ({
-                  ...current, [name]: [...(current[name] || []), { description: '', amount: '' }],
-                }))}>+ Add item</Button>
               </div>
             ))}
           </div>
