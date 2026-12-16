@@ -130,6 +130,13 @@ export default function InventoryPage() {
         return allowed.has(key) ? total + (Number(size.stockQty) || 0) : total;
       }, 0);
     };
+    const qRaw = String(searchApplied || '').trim();
+    const isCodeSearch = qRaw.startsWith('#');
+    const q = (isCodeSearch ? qRaw.slice(1) : qRaw).toLowerCase();
+    if (q) {
+      const codeMatches = allProducts.filter((p) => String(p.code || '').toLowerCase().includes(q));
+      if (codeMatches.length > 0 || isCodeSearch) return codeMatches;
+    }
     let filtered = gender ? allProducts.filter((p) => p.genderCode === gender) : allProducts;
     if (category) filtered = filtered.filter((p) => p.categoryCode === category);
     if (productType) filtered = filtered.filter((p) => p.typeCode === productType);
@@ -148,9 +155,6 @@ export default function InventoryPage() {
         return aQty - bQty || a.code.localeCompare(b.code);
       });
     }
-    const qRaw = String(searchApplied || '').trim();
-    const isCodeSearch = qRaw.startsWith('#');
-    const q = (isCodeSearch ? qRaw.slice(1) : qRaw).toLowerCase();
     const hasSearch = !!q;
     if (hasSearch) {
       if (isCodeSearch) {
