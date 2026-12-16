@@ -5,7 +5,7 @@
  * Prefix 규칙:
  *  - GM-TP / LM-TP : 상의 (S ~ 8XL + Free)
  *  - GW-TP / LW-TP : 여성 상의 (S ~ 2XL + Free)
- *  - GM-BT / LM-BT : 코드별 바지 사이즈 라벨
+ *  - GM-BT / LM-BT / JM-BT : 코드별 바지 사이즈 라벨
  *  - GM-GG        : 남성 장갑 (S ~ 2XL)
  *  - GW-GG        : 여성 장갑 (S ~ XL)
  *  - 그 외 전체   : Default (S ~ 3XL + Free)
@@ -134,7 +134,7 @@ export function getSizeOptionsByCode(productCode) {
   if (code.startsWith('GM-BT')) {
     return SIZE_MAPS.GM_PANTS;
   }
-  if (code.startsWith('LM-BT')) {
+  if (code.startsWith('LM-BT') || code.startsWith('JM-BT')) {
     return SIZE_MAPS.LM_PANTS;
   }
   if (code.startsWith('GM-GG')) {
