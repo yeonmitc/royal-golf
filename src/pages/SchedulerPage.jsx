@@ -226,6 +226,29 @@ export default function SchedulerPage() {
   const [janiceCopyText, setJaniceCopyText] = useState('');
   const [berlynCopyText, setBerlynCopyText] = useState('');
   const [thirdCopyText, setThirdCopyText] = useState('');
+  const [payrollExtras, setPayrollExtras] = useState({});
+  const [payrollSaving, setPayrollSaving] = useState(false);
+  const getPayrollExtra = (name) => (payrollExtras[name] || []).reduce(
+    (sum, extra) => sum + (extra.description.trim() ? Math.max(0, Number(extra.amount) || 0) : 0), 0
+  );
+  const payrollExtrasIncomplete = Object.values(payrollExtras).some((rows) =>
+    rows.some((extra) => !extra.description.trim() || !(Number(extra.amount) > 0))
+  );
+  const getPayrollTotal = (name) =>
+    (payrollResult?.employees[name]?.totalPay || 0) + getPayrollExtra(name);
+  const withPayrollExtras = (detail, name) => {
+    const additions = (payrollExtras[name] || [])
+      .filter((extra) => extra.description.trim() && Number(extra.amount) > 0)
+      .map((extra) => `${extra.description.trim()} = ₱${Number(extra.amount).toLocaleString()}`);
+    if (!additions.length) return detail;
+    return detail.replace(/Total = ₱[\d,]+/, () => `${additions.join('\n')}\n\nTotal = ₱${getPayrollTotal(name).toLocaleString()}`);
+  };
+  const updatePayrollExtra = (name, index, field, value) => {
+    setPayrollExtras((current) => ({
+      ...current,
+      [name]: current[name].map((extra, i) => i === index ? { ...extra, [field]: value } : extra),
+    }));
+  };
   const [paidPeriods, setPaidPeriods] = useState([]);
   const [paidPeriodsLoaded, setPaidPeriodsLoaded] = useState(false);
   const [payrollExpenseExists, setPayrollExpenseExists] = useState(false);
@@ -1675,6 +1698,7 @@ export default function SchedulerPage() {
               return;
             }
             setPayrollExpenseExists(false);
+            setPayrollExtras({});
             setPayrollExpenseChecking(true);
             setPayrollResult(result);
             setJaniceCopyText(result.janiceDetail);
@@ -1688,7 +1712,7 @@ export default function SchedulerPage() {
               });
               const categoryId = Array.isArray(categories) ? categories[0]?.id : null;
               if (categoryId) {
-                const expenseTitle = `${result.startDate.slice(5).replace('-', '/')}-${result.endDate.slice(5).replace('-', '/')} B:${result.employees.Berlyn.totalPay} J:${result.employees.Janice.totalPay}`;
+                const expenseTitle = `${result.startDate.slice(5).replace('-', '/')}-${result.endDate.slice(5).replace('-', '/')}`;
                 const expenses = await sbSelect('expenses', {
                   select: 'id,title',
                   filters: [
@@ -1699,7 +1723,7 @@ export default function SchedulerPage() {
                 const legacyTitle = `${result.startDate.slice(5).replace('-', '/')} - ${result.endDate.slice(5).replace('-', '/')}`;
                 setPayrollExpenseExists(
                   Array.isArray(expenses) &&
-                    expenses.some((expense) => expense.title === expenseTitle || expense.title === legacyTitle)
+                    expenses.some((expense) => expense.title?.startsWith(expenseTitle) || expense.title === legacyTitle)
                 );
               }
             } catch (error) {
@@ -1808,7 +1832,7 @@ export default function SchedulerPage() {
                       <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.tenHourDays}</td>
                       <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.holidayDays}</td>
                       <td style={{ textAlign: 'right', padding: '6px 8px', fontWeight: 1000 }}>
-                        ₱{r.totalPay.toLocaleString()}
+                        ₱{getPayrollTotal(name).toLocaleString()}
                       </td>
                     </tr>
                   );
@@ -1816,6 +1840,46 @@ export default function SchedulerPage() {
               </tbody>
             </table>
           </div>
+          <div style={{ display: 'grid', gap: 10 }}>
+            {Object.keys(payrollResult.employees).map((name) => (
+              <div key={name} style={{ display: 'grid', gap: 6 }}>
+                <strong>{name} — Additional Pay</strong>
+                {(payrollExtras[name] || []).map((extra, index) => (
+                  <div key={index} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 100px auto', gap: 6 }}>
+                    <input
+                      aria-label={`${name} description ${index + 1}`}
+                      placeholder="Description (e.g. OT, Bonus)"
+                      value={extra.description}
+                      onChange={(e) => updatePayrollExtra(name, index, 'description', e.target.value)}
+                      style={{ minWidth: 0 }}
+                    />
+                    <input
+                      aria-label={`${name} pesos ${index + 1}`}
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      placeholder="₱"
+                      value={extra.amount}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        if (value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) return;
+                        updatePayrollExtra(name, index, 'amount', value);
+                      }}
+                      style={{ minWidth: 0, width: '100%', boxSizing: 'border-box' }}
+                    />
+                    <Button variant="outline" size="sm" onClick={() => setPayrollExtras((current) => ({
+                      ...current, [name]: current[name].filter((_, i) => i !== index),
+                    }))}>×</Button>
+                  </div>
+                ))}
+                <Button variant="outline" size="sm" onClick={() => setPayrollExtras((current) => ({
+                  ...current, [name]: [...(current[name] || []), { description: '', amount: '' }],
+                }))}>+ Add item</Button>
+              </div>
+            ))}
+          </div>
+          {payrollExtrasIncomplete && <div role="alert">Enter a description and an amount above ₱0 for each added item.</div>}
           <div style={{ display: 'grid', gap: 8 }}>
             <div>
               <label
@@ -1831,7 +1895,7 @@ export default function SchedulerPage() {
               </label>
               <textarea
                 readOnly
-                value={janiceCopyText}
+                value={withPayrollExtras(janiceCopyText, 'Janice')}
                 onClick={(e) => e.target.select()}
                 style={{
                   width: '100%',
@@ -1863,7 +1927,7 @@ export default function SchedulerPage() {
               </label>
               <textarea
                 readOnly
-                value={berlynCopyText}
+                value={withPayrollExtras(berlynCopyText, 'Berlyn')}
                 onClick={(e) => e.target.select()}
                 style={{
                   width: '100%',
@@ -1896,7 +1960,7 @@ export default function SchedulerPage() {
                 </label>
                 <textarea
                   readOnly
-                  value={thirdCopyText}
+                  value={withPayrollExtras(thirdCopyText, payrollResult.thirdName)}
                   onClick={(e) => e.target.select()}
                   style={{
                     width: '100%',
@@ -1920,7 +1984,7 @@ export default function SchedulerPage() {
             variant="primary"
             size="sm"
             onClick={() => {
-              const allText = `Payroll: ${payrollResult.periodLabel}\n\n${janiceCopyText}\n\n${berlynCopyText}\n\n${thirdCopyText}`;
+              const allText = `Payroll: ${payrollResult.periodLabel}\n\n${withPayrollExtras(janiceCopyText, 'Janice')}\n\n${withPayrollExtras(berlynCopyText, 'Berlyn')}\n\n${withPayrollExtras(thirdCopyText, payrollResult.thirdName)}`;
               navigator.clipboard
                 .writeText(allText)
                 .then(() => showToast('All text copied!'))
@@ -1934,6 +1998,8 @@ export default function SchedulerPage() {
             variant="success"
             size="sm"
             onClick={async () => {
+              if (payrollExpenseExists || payrollSaving) return;
+              setPayrollSaving(true);
               try {
                 const salaryCategories = await sbSelect('expense_categories', {
                   select: 'id,name',
@@ -1945,14 +2011,19 @@ export default function SchedulerPage() {
                   throw new Error('Salary expense category is not configured.');
                 }
 
-                const totalPayroll = Object.values(payrollResult.employees).reduce(
-                  (sum, employee) => sum + (Number(employee?.totalPay) || 0),
+                const totalPayroll = Object.keys(payrollResult.employees).reduce(
+                  (sum, name) => sum + getPayrollTotal(name),
                   0
                 );
                 const payrollTitle =
                   `${payrollResult.startDate.slice(5).replace('-', '/')}-${payrollResult.endDate.slice(5).replace('-', '/')} ` +
-                  `B:${payrollResult.employees.Berlyn.totalPay} ` +
-                  `J:${payrollResult.employees.Janice.totalPay}`;
+                  `B:${getPayrollTotal('Berlyn')} ` +
+                  `J:${getPayrollTotal('Janice')}`;
+                const extraDetails = Object.keys(payrollResult.employees).flatMap((name) =>
+                  (payrollExtras[name] || [])
+                    .filter((extra) => extra.description.trim() && Number(extra.amount) > 0)
+                    .map((extra) => `${name}: ${extra.description.trim()} ₱${Number(extra.amount).toLocaleString()}`)
+                );
                 await sbInsert(
                   'expenses',
                   [
@@ -1964,7 +2035,7 @@ export default function SchedulerPage() {
                       amount_cny: 0,
                       method: 'cash',
                       expense_date: payrollResult.startDate,
-                      note: `Payroll: ${payrollResult.periodLabel}`,
+                      note: [`Payroll: ${payrollResult.periodLabel}`, ...extraDetails].join('\n'),
                     },
                   ],
                   { returning: 'minimal' }
@@ -1997,9 +2068,11 @@ export default function SchedulerPage() {
               } catch (e) {
                 console.error(e);
                 showToastTyped(normalizeAppError(e, { code: 'PAYROLL_SAVE_FAILED', fallbackMessage: 'Payroll save failed.' }));
+              } finally {
+                setPayrollSaving(false);
               }
             }}
-            disabled={payrollExpenseExists || payrollExpenseChecking}
+            disabled={payrollExpenseExists || payrollExpenseChecking || payrollSaving || payrollExtrasIncomplete}
             style={{ width: '100%', whiteSpace: 'nowrap', justifyContent: 'center' }}
           >
             {payrollExpenseExists
