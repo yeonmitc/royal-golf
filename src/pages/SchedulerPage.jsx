@@ -237,14 +237,35 @@ export default function SchedulerPage() {
       select: 'pay_date,period_start,period_end',
       limit: 500,
     })
-      .then((data) => {
+      .then(async (data) => {
         if (Array.isArray(data)) {
+          const salaryCategories = await sbSelect('expense_categories', {
+            select: 'id',
+            filters: [{ column: 'name', op: 'eq', value: '직원 월급' }],
+            limit: 1,
+          });
+          const salaryCategoryId = salaryCategories?.[0]?.id;
+          const salaryExpenses = salaryCategoryId
+            ? await sbSelect('expenses', {
+                select: 'title,expense_date',
+                filters: [{ column: 'category_id', op: 'eq', value: salaryCategoryId }],
+              })
+            : [];
           setPaidPeriods(
-            data.map((r) => ({
-              payDate: r.pay_date,
-              startDate: r.period_start,
-              endDate: r.period_end,
-            }))
+            data
+              .filter((period) => {
+                const range = `${period.period_start.slice(5).replace('-', '/')}-${period.period_end.slice(5).replace('-', '/')}`;
+                const legacyRange = `${period.period_start.slice(5).replace('-', '/')} - ${period.period_end.slice(5).replace('-', '/')}`;
+                return salaryExpenses.some((expense) =>
+                  expense.expense_date === period.period_start &&
+                  (expense.title?.startsWith(range) || expense.title?.startsWith(legacyRange))
+                );
+              })
+              .map((r) => ({
+                payDate: r.pay_date,
+                startDate: r.period_start,
+                endDate: r.period_end,
+              }))
           );
         }
         setPaidPeriodsLoaded(true);
