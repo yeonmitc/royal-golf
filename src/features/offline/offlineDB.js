@@ -719,3 +719,109 @@ export async function getOfflineChecklistDailyMonth(year, month) {
     return [];
   }
 }
+
+// ---------------------------------------------------------------------------
+// Offline sale row helpers (for editing pending offline sales in-place)
+// ---------------------------------------------------------------------------
+
+export async function getOfflineSaleByLocalId(localId) {
+  try {
+    return await db.table('offline_sales').get(String(localId || ''));
+  } catch {
+    return null;
+  }
+}
+
+export async function updateOfflineSaleRow(localId, patch) {
+  try {
+    await db.table('offline_sales').update(String(localId || ''), patch);
+    await mirrorPendingFiles();
+  } catch (e) {
+    console.warn('[offlineDB] updateOfflineSaleRow failed:', e);
+  }
+}
+
+export async function updateOfflineSalesByGroup(groupId, patch) {
+  try {
+    const rows = await db
+      .table('offline_sales')
+      .where('offline_group_id')
+      .equals(String(groupId || ''))
+      .toArray();
+    for (const r of rows) {
+      await db.table('offline_sales').update(String(r.local_id || ''), patch);
+    }
+    await mirrorPendingFiles();
+  } catch (e) {
+    console.warn('[offlineDB] updateOfflineSalesByGroup failed:', e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Offline refund queue
+// ---------------------------------------------------------------------------
+
+export async function addOfflineRefund(record) {
+  const now = new Date().toISOString();
+  const row = {
+    ...record,
+    local_id: String(record?.local_id || crypto.randomUUID()),
+    sync_status: record?.sync_status || 'PENDING',
+    sync_error: record?.sync_error || null,
+    created_at: record?.created_at || now,
+  };
+  try {
+    await db.table('offline_refunds').put(row);
+    await mirrorPendingFiles();
+    return row;
+  } catch (e) {
+    console.error('[offlineDB] addOfflineRefund failed:', e);
+    throw e;
+  }
+}
+
+export async function getUnsyncedOfflineRefunds() {
+  try {
+    return await db
+      .table('offline_refunds')
+      .where('sync_status')
+      .anyOf(['PENDING', 'FAILED'])
+      .sortBy('created_at');
+  } catch (e) {
+    console.warn('[offlineDB] getUnsyncedOfflineRefunds failed:', e);
+    return [];
+  }
+}
+
+export async function countUnsyncedOfflineRefunds() {
+  try {
+    return await db
+      .table('offline_refunds')
+      .where('sync_status')
+      .anyOf(['PENDING', 'FAILED'])
+      .count();
+  } catch {
+    return 0;
+  }
+}
+
+export async function removeOfflineRefund(localId) {
+  try {
+    await db.table('offline_refunds').delete(String(localId || ''));
+    await mirrorPendingFiles();
+  } catch (e) {
+    console.warn('[offlineDB] removeOfflineRefund failed:', e);
+  }
+}
+
+export async function markOfflineRefundFailed(localId, errorMessage) {
+  try {
+    await db.table('offline_refunds').update(String(localId || ''), {
+      sync_status: 'FAILED',
+      sync_error: String(errorMessage || 'Unknown error').slice(0, 500),
+    });
+    await mirrorPendingFiles();
+  } catch (e) {
+    console.warn('[offlineDB] markOfflineRefundFailed failed:', e);
+  }
+}

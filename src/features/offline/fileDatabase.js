@@ -1,6 +1,6 @@
 import db from '../../db/dexieClient';
 import { getPhotoPublicUrl } from '../../db/supabaseRest';
-import { getMeta } from './offlineDB';
+import { getMeta, setMeta } from './offlineDB';
 import { PHOTO_CACHE_NAME } from './photoCache';
 
 const HANDLE_KEY = 'shop_database_folder';
@@ -17,6 +17,7 @@ const TABLE_FILES = {
   pendingStockChecks: 'pending_stock_checks.json',
   pendingAttendance: 'pending_attendance.json',
   pendingChecklist: 'pending_checklist.json',
+  pendingRefunds: 'pending_refunds.json',
   employees: 'employees.json',
   schedules: 'employee_schedules.json',
   monthlyAttendance: 'monthly_attendance.json',
@@ -124,7 +125,7 @@ export async function refreshSaleFilesFromCache() {
 export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true } = {}) {
   const folder = await permittedFolder({ request: requestPermission });
   if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');
-  const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist] = await Promise.all([
+  const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist, pendingRefunds] = await Promise.all([
     db.table('product_cache').toArray(),
     db.table('today_sales').toArray(),
     getMeta('rg_guides_cache', []),
@@ -134,6 +135,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     db.table('stock_checks').toArray(),
     db.table('offline_attendance').toArray(),
     db.table('offline_checklist').toArray(),
+    db.table('offline_refunds').toArray(),
   ]);
   const snapshot = {
     version: 1,
@@ -159,6 +161,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     pendingStockChecks,
     pendingAttendance,
     pendingChecklist,
+    pendingRefunds,
     employees: referenceData.employees || [],
     schedules: referenceData.schedules || [],
     monthlyAttendance: referenceData.monthlyAttendance || [],
@@ -252,6 +255,156 @@ export async function countPhotoFiles() {
   } catch { return 0; }
 }
 
+/**
+ * Import data from the user's chosen folder into IndexedDB.
+ * Reads all JSON table files and writes them to IndexedDB tables.
+ * This allows offline data loading when there's no internet connection.
+ */
+export async function importFolderDatabase({ onProgress } = {}) {
+  const handle = await chooseDatabaseFolder();
+  const folder = handle;
+
+  // Read all table files
+  const readJson = async (name) => {
+    try {
+      const file = await folder.getFileHandle(name);
+      const text = await (await file.getFile()).text();
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  };
+
+  const totalSteps = Object.keys(TABLE_FILES).length + 2;
+  let doneSteps = 0;
+  const advance = (step) => { doneSteps += step; onProgress?.({ done: doneSteps, total: totalSteps }); };
+
+  // Read all files
+  const tables = {};
+  for (const [key, name] of Object.entries(TABLE_FILES)) {
+    tables[key] = await readJson(name);
+    advance(1);
+  }
+
+  // Import into IndexedDB
+  if (tables.products && Array.isArray(tables.products)) {
+    const inventories = tables.inventories || [];
+    const invByCode = new Map(inventories.map((r) => [String(r?.code || '').trim(), r]));
+
+    const rows = tables.products.map((p) => {
+      const code = String(p?.code || '').trim();
+      const inv = invByCode.get(code) || null;
+      return {
+        code,
+        name: String(p?.name || '').trim(),
+        sale_price: Number(p?.sale_price ?? 0) || 0,
+        free_gift: Boolean(p?.free_gift ?? false),
+        mix_colors: Array.isArray(p?.mix_colors) ? p.mix_colors : [],
+        photo_path: p?.photo_path ?? null,
+        photo_updated_at: p?.photo_updated_at ?? null,
+        brand: p?.brand ?? null,
+        color: p?.color ?? null,
+        sizes_json: inv ? JSON.stringify(inv) : p?.sizes_json ?? null,
+        check_status: p?.check_status ?? 'unchecked',
+        check_updated_at: p?.check_updated_at ?? null,
+        error_memo: p?.error_memo ?? '',
+        updated_at: p?.updated_at || new Date().toISOString(),
+      };
+    });
+
+    await db.transaction('rw', db.table('product_cache'), async () => {
+      await db.table('product_cache').clear();
+      await db.table('product_cache').bulkPut(rows);
+    });
+  }
+
+  if (tables.todaySales && Array.isArray(tables.todaySales)) {
+    await db.transaction('rw', db.table('today_sales'), async () => {
+      await db.table('today_sales').clear();
+      await db.table('today_sales').bulkPut(tables.todaySales);
+    });
+  }
+
+  if (tables.guides && Array.isArray(tables.guides)) {
+    await setMeta('rg_guides_cache', tables.guides);
+  }
+
+  if (tables.yesterdaySales && Array.isArray(tables.yesterdaySales)) {
+    await setMeta('yesterday_sales_cache', tables.yesterdaySales);
+  }
+
+  if (tables.exchangeRates) {
+    const { saveShopExchangeRates } = await import('../sales/shopExchangeRates');
+    saveShopExchangeRates({
+      krw: tables.exchangeRates.krw || '',
+      usd: tables.exchangeRates.usd || '',
+    });
+  }
+
+  if (tables.pendingSales && Array.isArray(tables.pendingSales)) {
+    await db.transaction('rw', db.table('offline_sales'), async () => {
+      await db.table('offline_sales').clear();
+      await db.table('offline_sales').bulkAdd(tables.pendingSales);
+    });
+  }
+
+  if (tables.pendingStockChecks && Array.isArray(tables.pendingStockChecks)) {
+    await db.transaction('rw', db.table('stock_checks'), async () => {
+      await db.table('stock_checks').clear();
+      await db.table('stock_checks').bulkPut(tables.pendingStockChecks);
+    });
+  }
+
+  if (tables.pendingAttendance && Array.isArray(tables.pendingAttendance)) {
+    await db.transaction('rw', db.table('offline_attendance'), async () => {
+      await db.table('offline_attendance').clear();
+      await db.table('offline_attendance').bulkPut(tables.pendingAttendance);
+    });
+  }
+
+  if (tables.pendingChecklist && Array.isArray(tables.pendingChecklist)) {
+    await db.transaction('rw', db.table('offline_checklist'), async () => {
+      await db.table('offline_checklist').clear();
+      await db.table('offline_checklist').bulkPut(tables.pendingChecklist);
+    });
+  }
+
+  if (tables.employees && Array.isArray(tables.employees)) {
+    await setMeta('employees_cache', tables.employees);
+  }
+
+  if (tables.schedules && Array.isArray(tables.schedules)) {
+    await setMeta('schedules_cache', tables.schedules);
+  }
+
+  if (tables.monthlyAttendance && Array.isArray(tables.monthlyAttendance)) {
+    await setMeta('monthly_attendance_cache', tables.monthlyAttendance);
+  }
+
+  if (tables.monthlyChecklist && Array.isArray(tables.monthlyChecklist)) {
+    await setMeta('monthly_checklist_cache', tables.monthlyChecklist);
+  }
+
+  await setMeta('products_last_synced_at', new Date().toISOString());
+  await setMeta('products_sync_status', 'ok');
+
+  advance(1);
+
+  window.dispatchEvent(new Event('offline-database-updated'));
+
+  return {
+    products: tables.products?.length || 0,
+    todaySales: tables.todaySales?.length || 0,
+    guides: tables.guides?.length || 0,
+    pendingSales: tables.pendingSales?.length || 0,
+    pendingStockChecks: tables.pendingStockChecks?.length || 0,
+    pendingAttendance: tables.pendingAttendance?.length || 0,
+    pendingChecklist: tables.pendingChecklist?.length || 0,
+    employees: tables.employees?.length || 0,
+    schedules: tables.schedules?.length || 0,
+  };
+}
+
 export async function mirrorPendingTables() {
   const folder = await permittedFolder();
   if (!folder) return false;
@@ -260,6 +413,7 @@ export async function mirrorPendingTables() {
     ['pending_stock_checks.json', 'stock_checks'],
     ['pending_attendance.json', 'offline_attendance'],
     ['pending_checklist.json', 'offline_checklist'],
+    ['pending_refunds.json', 'offline_refunds'],
   ];
   for (const [name, table] of tables) {
     const rows = await db.table(table).toArray();

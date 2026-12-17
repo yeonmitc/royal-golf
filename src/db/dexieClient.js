@@ -114,6 +114,16 @@ function buildDbInstance() {
     offline_file_handles: '&key',
   });
 
+  dexieDb.version(11).stores({
+    offline_refunds: [
+      '&local_id',
+      'sync_status',
+      'offline_sale_local_id',
+      'sale_id',
+      'created_at',
+    ].join(','),
+  });
+
   // Lifecycle events (CRITICAL: never leave a DB open with a pending upgrade)
   dexieDb.on('blocked', () => {
     console.error('[Dexie] Database update is blocked. Please close other tabs and refresh.');
