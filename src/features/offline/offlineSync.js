@@ -15,6 +15,10 @@ import {
   replaceTodaySalesCache,
   setMeta,
   isBrowserOnline,
+  getUnsyncedOfflineRefunds,
+  removeOfflineRefund,
+  markOfflineRefundFailed,
+  countUnsyncedOfflineRefunds,
 } from './offlineDB';
 
 // ---------------------------------------------------------------------------
@@ -956,5 +960,59 @@ async function syncAllQueues({ onInfo } = {}) {
   } catch (e) {
     results.checklist = { error: String(e?.message || e) };
   }
+  try {
+    results.refunds = await syncOfflineRefundsToServer({ onInfo });
+  } catch (e) {
+    results.refunds = { error: String(e?.message || e) };
+  }
   return results;
+}
+
+// ---------------------------------------------------------------------------
+// Offline refund sync — replay pending refunds to server
+// ---------------------------------------------------------------------------
+
+async function syncOfflineRefundsToServer({ onInfo } = {}) {
+  if (!isBrowserOnline()) return { skipped: true, reason: 'Browser offline' };
+
+  const pending = await getUnsyncedOfflineRefunds();
+  if (pending.length === 0) {
+    onInfo?.('오프라인 환불 대기열: 0건');
+    return { synced: 0 };
+  }
+
+  onInfo?.(`오프라인 환불 동기화: ${pending.length}건`);
+
+  let synced = 0;
+  let failed = 0;
+
+  for (const record of pending) {
+    try {
+      const { processRefund } = await import('../sales/salesApiSupabase');
+      await processRefund({
+        saleId: record.sale_id,
+        reason: record.reason,
+        qty: record.qty,
+        code: record.code,
+        size: record.size,
+      });
+      await removeOfflineRefund(record.local_id);
+      synced++;
+    } catch (e) {
+      const msg = String(e?.message || e || 'Unknown error').slice(0, 500);
+      await markOfflineRefundFailed(record.local_id, msg);
+      failed++;
+      onInfo?.(`환불 실패 (sale_id=${record.sale_id}): ${msg}`);
+    }
+  }
+
+  // Refresh inventory quantities after refunds
+  try {
+    const { refreshInventorySalesQuantities } = await import('../products/leastSoldProducts');
+    await refreshInventorySalesQuantities();
+  } catch { /* non-fatal */ }
+
+  const remaining = await countUnsyncedOfflineRefunds();
+  onInfo?.(`오프라인 환불 완료: 성공 ${synced}건, 실패 ${failed}건, 남은 ${remaining}건`);
+  return { synced, failed, remaining };
 }
