@@ -1,7 +1,7 @@
 import { sbSelect } from '../../db/supabaseRest';
 import { refreshInventorySalesQuantities } from '../products/leastSoldProducts';
 import { countPhotoFiles, fileDatabaseCounts, readFileDatabase, writeFileDatabase } from './fileDatabase';
-import { isBrowserOnline } from './offlineDB';
+import { isBrowserOnline, setMeta } from './offlineDB';
 import { refreshAllData, syncProductsToCache, syncTodaySalesToCache } from './offlineSync';
 import { getGuides } from '../guides/guideApi';
 import { saveProductPhotos } from './photoCache';
@@ -197,6 +197,16 @@ export async function syncBrowserDatabase({ onProgress } = {}) {
   const result = await refreshAllData();
   if (result.products?.error || result.guides?.error || result.todaySales?.error) throw new Error('SERVER_SYNC_INCOMPLETE');
   await refreshInventorySalesQuantities();
+
+  // Store yesterdaySales into IndexedDB for mobile offline use
+  try {
+    const { yesterdayDate } = monthBounds();
+    const { rows: yesterdayRows } = await getSalesHistoryFilteredResult({ fromDate: yesterdayDate, toDate: yesterdayDate });
+    await setMeta('yesterday_sales_cache', yesterdayRows);
+  } catch (e) {
+    console.warn('[syncBrowser] Failed to cache yesterdaySales:', e);
+  }
+
   onProgress?.({ percent: 35, stage: 'Saving photos' });
   const photos = await saveProductPhotos(({ done, total }) => {
     onProgress?.({ percent: 35 + Math.round((done / Math.max(total, 1)) * 65), stage: 'Saving photos' });

@@ -1,7 +1,6 @@
 import * as local from './salesApi';
 import * as supabase from './salesApiSupabase';
-import { getTodaySalesCache, isBrowserOnline } from '../offline/offlineDB';
-import { readFileDatabase } from '../offline/fileDatabase';
+import { getTodaySalesCache, isBrowserOnline, getMeta } from '../offline/offlineDB';
 import {
   KAKAO_FRIEND_ID,
   MR_MOON_CASH_DISCOUNT_ID,
@@ -220,12 +219,12 @@ export async function getSalesHistoryFilteredResult(args) {
     yesterday.setDate(yesterday.getDate() - 1);
     const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
     if (args?.fromDate === yesterdayKey && args?.toDate === yesterdayKey) {
-      const snapshot = await readFileDatabase();
-      if (snapshot?.yesterdaySales) {
+      const yesterdayRows = await getMeta('yesterday_sales_cache');
+      if (Array.isArray(yesterdayRows)) {
         const query = String(args?.query || '').trim().toLowerCase();
-        const rows = query ? snapshot.yesterdaySales.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
-          .some((value) => String(value || '').toLowerCase().includes(query))) : snapshot.yesterdaySales;
-        return { hasAnySales: snapshot.yesterdaySales.length > 0, rows };
+        const rows = query ? yesterdayRows.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
+          .some((value) => String(value || '').toLowerCase().includes(query))) : yesterdayRows;
+        return { hasAnySales: yesterdayRows.length > 0, rows };
       }
     }
     return local.getSalesHistoryFilteredResult(args);

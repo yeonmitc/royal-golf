@@ -1,30 +1,20 @@
 import { sbSelect, sbInsert, sbRpc } from '../../db/supabaseRest';
 import { getMeta, setMeta, isBrowserOnline } from '../offline/offlineDB';
-import { readFileDatabase } from '../offline/fileDatabase';
 
 const GUIDE_CACHE_KEY = 'rg_guides_cache';
 
 /**
  * Get all active guides (with guide_type, fixed_commission_rate, employee_id)
- * Reads from localStorage until an administrator explicitly refreshes the list.
  */
 export async function getGuides({ refresh = false } = {}) {
-  if (!isBrowserOnline()) {
-    try {
-      const snapshot = await readFileDatabase();
-      if (Array.isArray(snapshot?.guides)) return snapshot.guides;
-    } catch { /* fall back to IndexedDB */ }
-  }
   let cached = await getMeta(GUIDE_CACHE_KEY);
-  if (!Array.isArray(cached)) cached = null;
-  try {
-    if (!cached) {
+  if (!Array.isArray(cached)) {
+    cached = null;
+    try {
       const raw = localStorage.getItem(GUIDE_CACHE_KEY);
       const parsed = raw ? JSON.parse(raw) : null;
       if (Array.isArray(parsed)) cached = parsed;
-    }
-  } catch {
-    // Ignore unavailable or invalid cache and fetch the source list.
+    } catch { /* ignore */ }
   }
   if (!isBrowserOnline()) return cached || [];
   if (!refresh && cached) return cached;
