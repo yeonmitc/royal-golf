@@ -6,16 +6,16 @@ import { PHOTO_CACHE_NAME } from './photoCache';
 
 export function useProductPhoto(code, photoPath, updatedAt, thumbnail = false) {
   const publicUrl = photoPath ? getPhotoPublicUrl(thumbnail ? photoPath.replace(/[^/]+$/, 'thumb.webp') : photoPath, updatedAt) : null;
-  const [url, setUrl] = useState(publicUrl);
+  const [url, setUrl] = useState(null);
 
   useEffect(() => {
     let active = true;
     let objectUrl;
     if (!publicUrl) {
-      setUrl(publicUrl);
+      setUrl(null);
       return () => { active = false; };
     }
-    setUrl(publicUrl);
+    setUrl(null);
     (async () => {
       if ('caches' in window) {
         const response = await (await caches.open(PHOTO_CACHE_NAME)).match(publicUrl, { ignoreVary: true });
@@ -26,7 +26,6 @@ export function useProductPhoto(code, photoPath, updatedAt, thumbnail = false) {
         else URL.revokeObjectURL(objectUrl);
         return;
       }
-      if (isBrowserOnline()) return;
       try {
         const folder = await getDatabaseFolder();
         if (folder) {
@@ -36,9 +35,9 @@ export function useProductPhoto(code, photoPath, updatedAt, thumbnail = false) {
           objectUrl = URL.createObjectURL(file);
         }
       } catch { /* Mobile browsers use Cache Storage instead. */ }
-      if (active) setUrl(objectUrl || publicUrl);
+      if (active) setUrl(objectUrl || (isBrowserOnline() ? publicUrl : null));
       else if (objectUrl) URL.revokeObjectURL(objectUrl);
-    })().catch(() => { if (active) setUrl(publicUrl); });
+    })().catch(() => { if (active) setUrl(isBrowserOnline() ? publicUrl : null); });
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [code, publicUrl, thumbnail]);
 

@@ -1,8 +1,22 @@
 import { getMeta } from './metaStore';
 
+let backendReachable = null;
+
+export function setBackendReachable(reachable) {
+  if (backendReachable === reachable) return;
+  backendReachable = reachable;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('royal-backend-reachability', { detail: reachable }));
+  }
+}
+
+export function isBackendReachabilityKnown() {
+  return backendReachable !== null;
+}
+
 export function isBrowserOnline() {
   if (typeof navigator === 'undefined') return true;
-  return navigator.onLine !== false;
+  return navigator.onLine !== false && backendReachable !== false;
 }
 
 export const PRODUCTS_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours

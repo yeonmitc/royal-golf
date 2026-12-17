@@ -1,4 +1,5 @@
 import { sbRpc, sbSelect } from '../../db/supabaseRest';
+import { isBrowserOnline } from '../offline/networkUtils';
 
 const STORAGE_KEY = 'royal_shop_exchange_rates_v1';
 
@@ -20,6 +21,17 @@ export function readShopExchangeRates() {
   } catch {
     return { reference: null, krw: '', usd: '' };
   }
+}
+
+export async function getShopExchangeRatesLocalFirst() {
+  const { readFileDatabase } = await import('../offline/fileDatabase');
+  const snapshot = await readFileDatabase().catch(() => null);
+  if (Number(snapshot?.exchangeRates?.krw) > 0 && Number(snapshot?.exchangeRates?.usd) > 0) {
+    return snapshot.exchangeRates;
+  }
+  const cached = readShopExchangeRates();
+  if ((cached.krw > 0 && cached.usd > 0) || !isBrowserOnline()) return cached;
+  return fetchShopExchangeRates();
 }
 
 export function saveShopExchangeRates(rates) {

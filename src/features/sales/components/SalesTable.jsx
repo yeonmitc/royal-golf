@@ -10,6 +10,7 @@ import ColorChangeModal from '../../../components/sales/ColorChangeModal';
 import PriceEditModal from '../../../components/sales/PriceEditModal';
 import ReceiptModal from '../../../components/sales/ReceiptModal';
 import RefundModal from '../../../components/sales/RefundModal';
+import ProductPhoto from '../../products/components/ProductPhoto';
 import { useToast } from '../../../context/ToastContext';
 import { normalizeAppError } from '../../../utils/errorHandler';
 import { brandFromCode, copyTextToClipboard, formatSaleCopyLine, formatSoldAtParts } from '../salesClipboard';
@@ -352,12 +353,15 @@ export default function SalesTable({
             aria-label={`View photo for ${row.code}`}
             onClick={(event) => {
               event.stopPropagation();
-              setPhotoPreview({ code: row.code, src: productThumbnails.get(String(row.code || '').trim())?.full });
+              setPhotoPreview({ code: row.code, ...productThumbnails.get(String(row.code || '').trim()) });
             }}
             style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', flexShrink: 0 }}
           >
-            <img
-              src={productThumbnails.get(String(row.code || '').trim())?.thumb || `${import.meta.env.BASE_URL}placeholder.webp`}
+            <ProductPhoto
+              code={row.code}
+              photoPath={productThumbnails.get(String(row.code || '').trim())?.photoPath}
+              photoUpdatedAt={productThumbnails.get(String(row.code || '').trim())?.photoUpdatedAt}
+              thumbnail
               alt=""
               style={{ width: 50, height: 50, borderRadius: 3, objectFit: 'cover', display: 'block' }}
               loading="lazy"
@@ -828,8 +832,10 @@ export default function SalesTable({
         containerStyle={{ width: 'min(390px, calc(100vw - 24px))' }}
       >
         {photoPreview && (
-          <img
-            src={photoPreview.src || `${import.meta.env.BASE_URL}placeholder.webp`}
+          <ProductPhoto
+            code={photoPreview.code}
+            photoPath={photoPreview.photoPath}
+            photoUpdatedAt={photoPreview.photoUpdatedAt}
             alt={`${photoPreview.code} product`}
             style={{ display: 'block', width: '100%', height: 'auto', maxWidth: 350, maxHeight: 'min(500px, calc(80dvh - 80px))', objectFit: 'contain', margin: '0 auto' }}
             onError={(e) => {

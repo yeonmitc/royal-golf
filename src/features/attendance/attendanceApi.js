@@ -45,6 +45,19 @@ export async function checkDailyAttendance(employeeName) {
   const startIso = getLocalAsUtcISOString(start);
   const endIso = getLocalAsUtcISOString(end);
 
+  const snapshot = await readFileDatabase().catch(() => null);
+  if (Array.isArray(snapshot?.attendance) && !snapshot?._missingFiles?.includes('attendance.json')) {
+    const localRows = snapshot.attendance.filter((row) =>
+      String(row.employee_name || '').trim() === String(employeeName).trim() &&
+      row.attendance_time >= startIso && row.attendance_time <= endIso
+    );
+    const pendingRows = await getOfflineAttendanceInRange(startIso, endIso);
+    const mergedLocalRows = [...localRows, ...pendingRows].filter((row) => String(row.employee_name || '').trim() === String(employeeName).trim());
+    mergedLocalRows.sort((a, b) => new Date(b.attendance_time).getTime() - new Date(a.attendance_time).getTime());
+    return mergedLocalRows[0] || null;
+  }
+  if (!isBrowserOnline()) return null;
+
   let serverLogs = [];
   try {
     serverLogs =
@@ -69,12 +82,7 @@ export async function checkDailyAttendance(employeeName) {
     /* ignore */
   }
 
-  const snapshot = !isBrowserOnline() ? await readFileDatabase().catch(() => null) : null;
-  const fileLogs = (snapshot?.attendance || []).filter((row) =>
-    String(row.employee_name || '').trim() === String(employeeName).trim() &&
-    row.attendance_time >= startIso && row.attendance_time <= endIso
-  );
-  const merged = [...serverLogs, ...fileLogs, ...offlineLogs];
+  const merged = [...serverLogs, ...offlineLogs];
   if (merged.length === 0) return null;
   merged.sort((a, b) => new Date(b.attendance_time).getTime() - new Date(a.attendance_time).getTime());
   return merged[0];
@@ -150,6 +158,13 @@ export async function fetchTodayAttendance() {
   const startIso = getLocalAsUtcISOString(start);
   const endIso = getLocalAsUtcISOString(end);
 
+  const snapshot = await readFileDatabase().catch(() => null);
+  if (Array.isArray(snapshot?.attendance) && !snapshot?._missingFiles?.includes('attendance.json')) {
+    const fileLogs = snapshot.attendance.filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
+    return [...fileLogs, ...(await getOfflineAttendanceInRange(startIso, endIso))];
+  }
+  if (!isBrowserOnline()) return getOfflineAttendanceInRange(startIso, endIso);
+
   let serverLogs = [];
   try {
     serverLogs =
@@ -168,16 +183,11 @@ export async function fetchTodayAttendance() {
   } catch {
     /* ignore */
   }
-  if (!isBrowserOnline()) {
-    const snapshot = await readFileDatabase().catch(() => null);
-    const fileLogs = (snapshot?.attendance || []).filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
-    return [...fileLogs, ...offlineLogs];
-  }
   return [...serverLogs, ...offlineLogs];
 }
 
 // 3. Fetch monthly attendance for all employees — merges locally queued records.
-export async function fetchMonthlyAttendance(year, month) {
+export async function fetchMonthlyAttendance(year, month, { refresh = false } = {}) {
   // Start of month
   const start = new Date(year, month - 1, 1);
   start.setHours(0, 0, 0, 0);
@@ -189,6 +199,18 @@ export async function fetchMonthlyAttendance(year, month) {
   // Use Local-as-UTC for query
   const startIso = getLocalAsUtcISOString(start);
   const endIso = getLocalAsUtcISOString(end);
+
+  const snapshot = refresh ? null : await readFileDatabase().catch(() => null);
+  const cachedMonth = Array.isArray(snapshot?.monthlyAttendance) && !snapshot?._missingFiles?.includes('monthly_attendance.json')
+    ? snapshot.monthlyAttendance
+    : Array.isArray(snapshot?.attendance) && !snapshot?._missingFiles?.includes('attendance.json')
+      ? snapshot.attendance
+      : null;
+  if (cachedMonth) {
+    const fileLogs = cachedMonth.filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
+    return [...fileLogs, ...(await getOfflineAttendanceInRange(startIso, endIso))];
+  }
+  if (!isBrowserOnline()) return getOfflineAttendanceInRange(startIso, endIso);
 
   let serverLogs = [];
   try {
@@ -210,13 +232,6 @@ export async function fetchMonthlyAttendance(year, month) {
     offlineLogs = await getOfflineAttendanceInRange(startIso, endIso);
   } catch {
     /* ignore */
-  }
-
-  if (!isBrowserOnline() || serverLogs.length === 0) {
-    const snapshot = await readFileDatabase().catch(() => null);
-    const fileLogs = (snapshot?.attendance || []).filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
-    const byId = new Map([...fileLogs, ...serverLogs, ...offlineLogs].map((row) => [row.local_id || row.id, row]));
-    return [...byId.values()];
   }
 
   return [...serverLogs, ...offlineLogs];

@@ -23,7 +23,7 @@ function saveEmployeesToCache(employees) {
 }
 
 export async function fetchEmployees({ refresh = false } = {}) {
-  if (!navigator.onLine) {
+  if (!refresh) {
     const snapshot = await readFileDatabase().catch(() => null);
     if (Array.isArray(snapshot?.employees)) return snapshot.employees;
     const offlineEmployees = await getMeta('employees_cache');

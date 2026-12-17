@@ -72,7 +72,8 @@ export async function readFileDatabase() {
     const readJson = async (name) => JSON.parse(await (await (await folder.getFileHandle(name)).getFile()).text());
     const meta = await readJson(META_FILE);
     if (meta.version !== 1) return null;
-    const tables = await Promise.all(Object.values(TABLE_FILES).map(async (name) => {
+    const tableEntries = Object.entries(TABLE_FILES);
+    const tables = await Promise.all(tableEntries.map(async ([, name]) => {
       try {
         return await readJson(name);
       } catch (error) {
@@ -86,7 +87,8 @@ export async function readFileDatabase() {
     }));
     const snapshot = {
       ...meta,
-      ...Object.fromEntries(Object.keys(TABLE_FILES).map((key, index) => [key, tables[index]])),
+      ...Object.fromEntries(tableEntries.map(([key], index) => [key, tables[index]])),
+      _missingFiles: tableEntries.filter((_, index) => tables[index] === null).map(([, name]) => name),
     };
     if (Array.isArray(snapshot.products)) {
       const inventoryByCode = new Map((snapshot.inventories || []).map((row) => [row.code, row]));
@@ -138,6 +140,10 @@ export async function refreshSaleFilesFromCache() {
 export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true } = {}) {
   const folder = await permittedFolder({ request: requestPermission, mode: 'readwrite' });
   if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');
+  const previous = await readFileDatabase();
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayDate = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
   const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist, pendingRefunds] = await Promise.all([
     db.table('product_cache').toArray(),
     db.table('today_sales').toArray(),
@@ -162,6 +168,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     guides,
     todaySales,
     todayDate,
+    yesterdayDate: !keys || keys.includes('yesterdaySales') ? referenceData.yesterdayDate || yesterdayDate : previous?.yesterdayDate || null,
     salesQuantities,
     pendingSales,
     stockChecks: products.filter((row) => row.sizes_json).map((row) => {
@@ -182,7 +189,6 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     yesterdaySales: referenceData.yesterdaySales || [],
     exchangeRates: referenceData.exchangeRates || null,
   };
-  const previous = await readFileDatabase();
   const photoCount = products.filter((row) => row.photo_path).length * 2;
   const totalSteps = Object.keys(TABLE_FILES).length + photoCount + 2;
   let doneSteps = 0;
@@ -255,6 +261,12 @@ export function fileDatabaseCounts(snapshot) {
   };
 }
 
+export function getMissingFileDatabaseTables(snapshot) {
+  if (!snapshot) return Object.keys(TABLE_FILES);
+  const missingFiles = new Set(snapshot._missingFiles || []);
+  return Object.entries(TABLE_FILES).filter(([, filename]) => missingFiles.has(filename)).map(([key]) => key);
+}
+
 export async function countPhotoFiles() {
   const folder = await permittedFolder();
   if (!folder) return 0;
@@ -298,6 +310,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
     tables[key] = await readJson(name);
     advance(1);
   }
+  const fileMeta = await readJson(META_FILE);
 
   // Import into IndexedDB
   if (tables.products && Array.isArray(tables.products)) {
@@ -336,6 +349,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
       await db.table('today_sales').clear();
       await db.table('today_sales').bulkPut(tables.todaySales);
     });
+    if (fileMeta?.todayDate) await setMeta('today_sales_date', fileMeta.todayDate);
   }
 
   if (tables.guides && Array.isArray(tables.guides)) {
@@ -344,6 +358,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
 
   if (tables.yesterdaySales && Array.isArray(tables.yesterdaySales)) {
     await setMeta('yesterday_sales_cache', tables.yesterdaySales);
+    if (fileMeta?.yesterdayDate) await setMeta('yesterday_sales_cache_date', fileMeta.yesterdayDate);
   }
 
   if (tables.exchangeRates) {

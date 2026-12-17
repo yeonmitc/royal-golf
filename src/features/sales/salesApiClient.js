@@ -14,7 +14,7 @@ function isOfflineLocalSaleId(saleId) {
 }
 
 function isNetworkFailure(err) {
-  if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return true;
+  if (!isBrowserOnline()) return true;
   const msg = String(err?.message || '');
   return (
     err?.name === 'TypeError' ||
@@ -207,19 +207,31 @@ export function getSaleItemsBySaleId(saleId) {
 export async function getSalesHistoryFilteredResult(args) {
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  let snapshotPromise;
+  const getSnapshot = () => {
+    snapshotPromise ||= import('../offline/fileDatabase')
+      .then(({ readFileDatabase }) => readFileDatabase())
+      .catch(() => null);
+    return snapshotPromise;
+  };
+  const isTodayFile = (snapshot) => snapshot?.todayDate === todayKey && Array.isArray(snapshot?.todaySales);
+  const isYesterdayFile = (snapshot) => snapshot?.yesterdayDate === yesterdayKey && Array.isArray(snapshot?.yesterdaySales);
   const readLocalHistory = async () => {
     if (args?.fromDate === todayKey && args?.toDate === todayKey) {
-      const cached = await getTodaySalesCache(todayKey);
+      const snapshot = await getSnapshot();
+      const cached = isTodayFile(snapshot) ? snapshot.todaySales : await getTodaySalesCache(todayKey);
       const query = String(args?.query || '').trim().toLowerCase();
       const rows = query ? cached.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
         .some((value) => String(value || '').toLowerCase().includes(query))) : cached;
       return { hasAnySales: cached.length > 0, rows };
     }
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
     if (args?.fromDate === yesterdayKey && args?.toDate === yesterdayKey) {
-      const yesterdayRows = await getMeta('yesterday_sales_cache');
+      const snapshot = await getSnapshot();
+      const yesterdayRows = isYesterdayFile(snapshot) ? snapshot.yesterdaySales :
+        await getMeta('yesterday_sales_cache_date') === yesterdayKey ? await getMeta('yesterday_sales_cache') : null;
       if (Array.isArray(yesterdayRows)) {
         const query = String(args?.query || '').trim().toLowerCase();
         const rows = query ? yesterdayRows.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
@@ -229,8 +241,31 @@ export async function getSalesHistoryFilteredResult(args) {
     }
     return local.getSalesHistoryFilteredResult(args);
   };
+  const hasLocalDateCache = async () => {
+    const todayCache = args?.fromDate === todayKey && args?.toDate === todayKey;
+    if (todayCache) {
+      if (isTodayFile(await getSnapshot())) return true;
+      const cachedDate = await getMeta('today_sales_date', null);
+      return cachedDate === todayKey;
+    }
+    if (args?.fromDate !== yesterdayKey || args?.toDate !== yesterdayKey) return false;
+    if (isYesterdayFile(await getSnapshot())) return true;
+    return await getMeta('yesterday_sales_cache_date') === yesterdayKey
+      && Array.isArray(await getMeta('yesterday_sales_cache'));
+  };
   if (!isBrowserOnline()) {
     return mergeWithOfflineSales(await readLocalHistory(), args?.fromDate, args?.toDate);
+  }
+  if (await hasLocalDateCache()) {
+    return mergeWithOfflineSales(await readLocalHistory(), args?.fromDate, args?.toDate);
+  }
+  const isRecentDateQuery = (args?.fromDate === todayKey && args?.toDate === todayKey)
+    || (args?.fromDate === yesterdayKey && args?.toDate === yesterdayKey);
+  if (!isRecentDateQuery) {
+    const localHistory = await readLocalHistory();
+    if (localHistory?.hasAnySales) {
+      return mergeWithOfflineSales(localHistory, args?.fromDate, args?.toDate);
+    }
   }
   try {
     const result = await supabase.getSalesHistoryFilteredResult(args);

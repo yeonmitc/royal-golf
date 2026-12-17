@@ -6,6 +6,7 @@ function todayDateKey() {
 }
 
 let _syncTodaySalesInFlight = null;
+let _syncTodaySalesDateKey = null;
 
 function toTodaySalesCacheRows(rows) {
   return (rows || [])
@@ -13,29 +14,15 @@ function toTodaySalesCacheRows(rows) {
     .map((row) => ({ ...row, id: row.id || row.saleId, sold_at: row.sold_at || row.soldAt }));
 }
 
-export async function syncTodaySalesToCache({ onInfo } = {}) {
-  if (_syncTodaySalesInFlight) return _syncTodaySalesInFlight;
+export async function syncTodaySalesToCache({ onInfo, dateKey = todayDateKey() } = {}) {
+  if (_syncTodaySalesInFlight) {
+    if (_syncTodaySalesDateKey === dateKey) return _syncTodaySalesInFlight;
+    await _syncTodaySalesInFlight;
+  }
 
+  _syncTodaySalesDateKey = dateKey;
   _syncTodaySalesInFlight = (async () => {
     try {
-      const dateKey = todayDateKey();
-
-      // If React Query already has fresh data, reuse it
-      let cachedRows = null;
-      try {
-        const { default: queryClient } = await import('../../providers/queryClient');
-        const queryKey = ['sales', 'historyFlat', { fromDate: dateKey, toDate: dateKey, query: '' }];
-        const state = queryClient.getQueryState(queryKey);
-        const isFresh = state?.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle' && state.dataUpdatedAt && Date.now() - state.dataUpdatedAt < 15_000;
-        if (isFresh && Array.isArray(state?.data?.rows)) cachedRows = state.data.rows;
-      } catch { /* Query client unavailable */ }
-
-      if (cachedRows) {
-        const count = await replaceTodaySalesCache(toTodaySalesCacheRows(cachedRows), dateKey);
-        if (onInfo) onInfo(`Today's sales cached from query cache: ${count} records`);
-        return { count, dateKey };
-      }
-
       const { getSalesHistoryFilteredResult } = await import('../sales/salesApiSupabase');
       const result = await getSalesHistoryFilteredResult({ fromDate: dateKey, toDate: dateKey });
       const count = await replaceTodaySalesCache(toTodaySalesCacheRows(result?.rows), dateKey);
@@ -47,6 +34,7 @@ export async function syncTodaySalesToCache({ onInfo } = {}) {
       return { count: 0, error: String(e?.message || e) };
     } finally {
       _syncTodaySalesInFlight = null;
+      _syncTodaySalesDateKey = null;
     }
   })();
 

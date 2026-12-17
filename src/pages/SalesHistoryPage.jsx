@@ -13,10 +13,10 @@ import { KAKAO_FRIEND_ID, MR_MOON_CASH_DISCOUNT_ID, MR_MOON_DISCOUNT_GUIDE_ID, N
 import SalesTable from '../features/sales/components/SalesTable';
 import { isJudyConsignmentCode, recognizedRevenue } from '../features/sales/judyRevenue';
 import { useSalesHistoryFiltered } from '../features/sales/salesHooks';
-import { getPhotoPublicUrl, sbSelect } from '../db/supabaseRest';
+import { sbSelect } from '../db/supabaseRest';
 import { useToast } from '../context/ToastContext';
 import { syncAllOfflineToServer } from '../features/offline/offlineSync';
-import { isBrowserOnline } from '../features/offline/offlineDB';
+import { getAllCachedProducts, isBrowserOnline } from '../features/offline/offlineDB';
 
 const EMPTY_ROWS = [];
 
@@ -158,7 +158,12 @@ export default function SalesHistoryPage() {
   const isSingleDayQuery = Boolean(filters.fromDate && filters.fromDate === filters.toDate);
   const { data: products = [] } = useQuery({
     queryKey: ['sales', 'product-thumbnails'],
-    queryFn: () => sbSelect('products', { select: 'code,photo_path,photo_updated_at' }),
+    queryFn: async () => {
+      const cached = await getAllCachedProducts();
+      if (cached.length || !isBrowserOnline()) return cached;
+      return sbSelect('products', { select: 'code,photo_path,photo_updated_at' });
+    },
+    networkMode: 'always',
     enabled: isSingleDayQuery,
     staleTime: 2 * 60 * 1000,
   });
@@ -167,10 +172,7 @@ export default function SalesHistoryPage() {
     return new Map((products || []).map((product) => [
       String(product.code || '').trim(),
       product.photo_path
-        ? {
-          thumb: getPhotoPublicUrl(product.photo_path.replace(/[^/]+$/, 'thumb.webp'), product.photo_updated_at),
-          full: getPhotoPublicUrl(product.photo_path, product.photo_updated_at),
-        }
+        ? { photoPath: product.photo_path, photoUpdatedAt: product.photo_updated_at }
         : null,
     ]));
   }, [isSingleDayQuery, products]);
@@ -178,13 +180,14 @@ export default function SalesHistoryPage() {
   const { data: guides = [] } = useQuery({
     queryKey: ['guides', 'active'],
     queryFn: getGuides,
+    networkMode: 'always',
     staleTime: 1000 * 60 * 5,
   });
   const hasSelectedGuide = !!selectedGuideId && selectedGuideId !== '__ALL_GUIDES__';
   const { data: unsettledSales, isPending: isUnsettledLoading, isError: isUnsettledError } = useQuery({
     queryKey: ['unsettledSales', selectedGuideId],
     queryFn: () => getGuideUnsettledSales(selectedGuideId),
-    enabled: hasSelectedGuide,
+    enabled: hasSelectedGuide && isBrowserOnline(),
   });
   const unsettledGuideCommission = (unsettledSales || []).reduce(
     (total, group) => total + (Number(group.guide_commission) || 0), 0

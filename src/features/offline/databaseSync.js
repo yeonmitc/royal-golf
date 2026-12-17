@@ -1,6 +1,6 @@
 import { sbSelect } from '../../db/supabaseRest';
 import { refreshInventorySalesQuantities } from '../products/leastSoldProducts';
-import { countPhotoFiles, fileDatabaseCounts, readFileDatabase, writeFileDatabase } from './fileDatabase';
+import { countPhotoFiles, fileDatabaseCounts, getMissingFileDatabaseTables, readFileDatabase, writeFileDatabase } from './fileDatabase';
 import { getMeta, isBrowserOnline, setMeta } from './offlineDB';
 import { refreshAllData, syncProductsToCache, syncTodaySalesToCache } from './offlineSync';
 import { getGuides } from '../guides/guideApi';
@@ -20,8 +20,7 @@ async function fetchAllRows(table, options = {}) {
   }
 }
 
-function monthBounds() {
-  const now = new Date();
+function monthBounds(now = new Date()) {
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
@@ -34,13 +33,13 @@ function monthBounds() {
   return { year, month, monthStart, monthEnd, nextMonthStart, yesterdayDate };
 }
 
-async function fetchReferenceData(keys = null) {
-  const { year, month, monthStart, monthEnd, nextMonthStart, yesterdayDate } = monthBounds();
+async function fetchReferenceData(keys = null, syncDate = new Date()) {
+  const { year, month, monthStart, monthEnd, nextMonthStart, yesterdayDate } = monthBounds(syncDate);
   const needed = (key) => !keys || keys.includes(key);
   const [employees, schedules, monthlyAttendance, monthlyChecklist, yesterdaySales, attendance, checklist, errorStocks, exchangeRates] = await Promise.all([
     needed('employees') ? fetchEmployees({ refresh: true }) : [],
     needed('schedules') ? sbSelect('employee_schedules', { select: 'employee_id,work_date,shift_type,manual_start_time,manual_hours', filters: [{ column: 'work_date', op: 'gte', value: monthStart }, { column: 'work_date', op: 'lte', value: monthEnd }], limit: 1000 }) : [],
-    needed('monthlyAttendance') ? fetchMonthlyAttendance(year, month) : [],
+    needed('monthlyAttendance') ? fetchMonthlyAttendance(year, month, { refresh: true }) : [],
     needed('monthlyChecklist') ? fetchChecklistDailyMonth(year, month, { refresh: true }) : [],
     needed('yesterdaySales') ? getSalesHistoryFilteredResult({ fromDate: yesterdayDate, toDate: yesterdayDate }).then((result) => result.rows) : [],
     needed('attendance') ? fetchAllRows('attendance_logs', { filters: [{ column: 'attendance_time', op: 'gte', value: `${monthStart}T00:00:00` }, { column: 'attendance_time', op: 'lt', value: `${nextMonthStart}T00:00:00` }] }) : [],
@@ -48,11 +47,10 @@ async function fetchReferenceData(keys = null) {
     needed('errorStocks') ? fetchAllRows('erro_stock') : [],
     needed('exchangeRates') ? fetchShopExchangeRates() : null,
   ]);
-  return { employees, schedules, monthlyAttendance, monthlyChecklist, yesterdaySales, attendance, checklist, errorStocks, exchangeRates };
+  return { employees, schedules, monthlyAttendance, monthlyChecklist, yesterdaySales, yesterdayDate, attendance, checklist, errorStocks, exchangeRates };
 }
 
-function todayKey() {
-  const now = new Date();
+function todayKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
@@ -99,22 +97,24 @@ export async function getDatabaseComparison() {
     stockChecks: inventories.length,
   };
   const photoFiles = await countPhotoFiles();
+  const missingKeys = getMissingFileDatabaseTables(snapshot);
   const ratesMatch = Number(snapshot?.exchangeRates?.krw) === Number(reference.exchangeRates.krw)
     && Number(snapshot?.exchangeRates?.usd) === Number(reference.exchangeRates.usd);
-  const mismatch = Object.keys(online).some((key) => online[key] !== local[key]) || photoFiles < online.photos || !ratesMatch;
-  return { local, online, photoFiles, ratesMatch, mismatch, syncedAt: snapshot?.syncedAt || null };
+  const mismatch = missingKeys.length > 0 || Object.keys(online).some((key) => online[key] !== local[key]) || photoFiles < online.photos || !ratesMatch;
+  return { local, online, photoFiles, ratesMatch, missingKeys, mismatch, syncedAt: snapshot?.syncedAt || null };
 }
 
-export async function syncFileDatabase({ requestPermission = false, onProgress } = {}) {
+export async function syncFileDatabase({ requestPermission = false, onProgress, syncDate = new Date() } = {}) {
   if (!isBrowserOnline()) throw new Error('OFFLINE');
   onProgress?.({ percent: 0, stage: 'Refreshing data' });
-  const result = await refreshAllData();
+  const result = await refreshAllData({ salesDateKey: todayKey(syncDate) });
   if (result.products?.error || result.guides?.error || result.todaySales?.error) {
     throw new Error('SERVER_SYNC_INCOMPLETE');
   }
   await refreshInventorySalesQuantities();
-  const referenceData = await fetchReferenceData();
+  const referenceData = await fetchReferenceData(null, syncDate);
   await setMeta('yesterday_sales_cache', referenceData.yesterdaySales);
+  await setMeta('yesterday_sales_cache_date', referenceData.yesterdayDate);
   onProgress?.({ percent: 35, stage: 'Saving photos' });
   const photos = await saveProductPhotos(({ done, total }) => {
     onProgress?.({ percent: 35 + Math.round((done / Math.max(total, 1)) * 30), stage: 'Saving photos' });
@@ -132,20 +132,27 @@ export async function syncFileDatabase({ requestPermission = false, onProgress }
 
 export async function syncMismatchedFileDatabase({ requestPermission = false, onProgress } = {}) {
   if (!isBrowserOnline()) throw new Error('OFFLINE');
+  const syncDate = new Date();
   onProgress?.({ percent: 0, stage: 'Checking database' });
-  if (!await readFileDatabase()) return syncFileDatabase({ requestPermission, onProgress });
+  if (!await readFileDatabase()) return syncFileDatabase({ requestPermission, onProgress, syncDate });
   const comparison = await getDatabaseComparison();
-  const mismatches = Object.keys(comparison.online).filter((key) => comparison.local[key] !== comparison.online[key]);
+  const missingKeys = getMissingFileDatabaseTables(await readFileDatabase());
+  const mismatches = [...new Set([
+    ...Object.keys(comparison.online).filter((key) => comparison.local[key] !== comparison.online[key]),
+    ...missingKeys,
+  ])];
   const needsPhotos = mismatches.includes('photos') || comparison.photoFiles < comparison.online.photos;
   const needsRates = !comparison.ratesMatch;
-  if (!mismatches.length && !needsPhotos && !needsRates) {
-    const { yesterdaySales } = await fetchReferenceData(['yesterdaySales']);
-    await setMeta('yesterday_sales_cache', yesterdaySales);
-    return comparison;
-  }
-
-  const keys = new Set();
-  const referenceData = {};
+  const keys = new Set(['todaySales', 'yesterdaySales']);
+  missingKeys.forEach((key) => keys.add(key));
+  const referenceData = { yesterdayDate: monthBounds(syncDate).yesterdayDate };
+  onProgress?.({ percent: 15, stage: 'Refreshing today and yesterday sales' });
+  const todayResult = await syncTodaySalesToCache({ dateKey: todayKey(syncDate) });
+  if (todayResult.error) throw new Error('SERVER_SYNC_INCOMPLETE');
+  const yesterdayResult = await fetchReferenceData(['yesterdaySales'], syncDate);
+  referenceData.yesterdaySales = yesterdayResult.yesterdaySales;
+  await setMeta('yesterday_sales_cache', yesterdayResult.yesterdaySales);
+  await setMeta('yesterday_sales_cache_date', referenceData.yesterdayDate);
   const needsProducts = mismatches.some((key) => ['products', 'inventories', 'stockChecks', 'photos'].includes(key));
   if (needsProducts) {
     onProgress?.({ percent: 10, stage: 'Refreshing products and inventory' });
@@ -160,16 +167,10 @@ export async function syncMismatchedFileDatabase({ requestPermission = false, on
     await getGuides({ refresh: true });
     keys.add('guides');
   }
-  if (mismatches.includes('todaySales')) {
-    onProgress?.({ percent: 25, stage: "Refreshing today's sales" });
-    const result = await syncTodaySalesToCache();
-    if (result.error) throw new Error('SERVER_SYNC_INCOMPLETE');
-    keys.add('todaySales');
-  }
-  const referenceKeys = ['employees', 'schedules', 'monthlyAttendance', 'monthlyChecklist', 'yesterdaySales', 'attendance', 'checklist'];
+  const referenceKeys = ['employees', 'schedules', 'monthlyAttendance', 'monthlyChecklist', 'attendance', 'checklist'];
   if (mismatches.some((key) => referenceKeys.includes(key))) {
     onProgress?.({ percent: 35, stage: 'Refreshing staff and records' });
-    const reference = await fetchReferenceData(mismatches.filter((key) => referenceKeys.includes(key)));
+    const reference = await fetchReferenceData(mismatches.filter((key) => referenceKeys.includes(key)), syncDate);
     for (const key of referenceKeys) {
       if (mismatches.includes(key)) {
         referenceData[key] = reference[key];
@@ -190,8 +191,6 @@ export async function syncMismatchedFileDatabase({ requestPermission = false, on
   await writeFileDatabase({ requestPermission, referenceData, keys: [...keys], writePhotos: needsPhotos, onProgress: ({ done, total }) => {
     onProgress?.({ percent: 65 + Math.round((done / Math.max(total, 1)) * 30), stage: 'Writing changed PC files' });
   } });
-  const { yesterdaySales } = await fetchReferenceData(['yesterdaySales']);
-  await setMeta('yesterday_sales_cache', yesterdaySales);
   onProgress?.({ percent: 95, stage: 'Checking database' });
   const updated = await getDatabaseComparison();
   onProgress?.({ percent: 100, stage: 'Complete' });
@@ -200,26 +199,28 @@ export async function syncMismatchedFileDatabase({ requestPermission = false, on
 
 export async function syncBrowserDatabase({ onProgress } = {}) {
   if (!isBrowserOnline()) throw new Error('OFFLINE');
+  const syncDate = new Date();
   onProgress?.({ percent: 0, stage: 'Refreshing data' });
-  const result = await refreshAllData();
+  const result = await refreshAllData({ salesDateKey: todayKey(syncDate) });
   if (result.products?.error || result.guides?.error || result.todaySales?.error) throw new Error('SERVER_SYNC_INCOMPLETE');
   if (!Array.isArray(await getMeta('rg_guides_cache'))) throw new Error('GUIDE_CACHE_SAVE_FAILED');
   await refreshInventorySalesQuantities();
 
-  const { employees, schedules } = await fetchReferenceData(['employees', 'schedules']);
+  const { employees, schedules } = await fetchReferenceData(['employees', 'schedules'], syncDate);
   await setMeta('employees_cache', employees);
   await setMeta('schedules_cache', schedules);
   if (!Array.isArray(await getMeta('employees_cache')) || !Array.isArray(await getMeta('schedules_cache'))) {
     throw new Error('STAFF_CACHE_SAVE_FAILED');
   }
 
-  // Store yesterdaySales into IndexedDB for mobile offline use
-  try {
-    const { yesterdayDate } = monthBounds();
-    const { rows: yesterdayRows } = await getSalesHistoryFilteredResult({ fromDate: yesterdayDate, toDate: yesterdayDate });
-    await setMeta('yesterday_sales_cache', yesterdayRows);
-  } catch (e) {
-    console.warn('[syncBrowser] Failed to cache yesterdaySales:', e);
+  const { yesterdayDate } = monthBounds(syncDate);
+  const { rows: yesterdayRows } = await getSalesHistoryFilteredResult({ fromDate: yesterdayDate, toDate: yesterdayDate });
+  await setMeta('yesterday_sales_cache', yesterdayRows);
+  await setMeta('yesterday_sales_cache_date', yesterdayDate);
+  if (await getMeta('today_sales_date') !== todayKey(syncDate)
+    || await getMeta('yesterday_sales_cache_date') !== yesterdayDate
+    || !Array.isArray(await getMeta('yesterday_sales_cache'))) {
+    throw new Error('SALES_CACHE_SAVE_FAILED');
   }
 
   onProgress?.({ percent: 35, stage: 'Saving photos' });

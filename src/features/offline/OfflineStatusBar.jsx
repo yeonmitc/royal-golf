@@ -22,8 +22,9 @@ import {
 } from './offlineDB';
 import { recheckStalePhotoCodes } from '../products/stalePhotoCodes';
 import { useAdminStore } from '../../store/adminStore';
-import { sbSelect } from '../../db/supabaseRest';
+import { checkSupabaseConnection } from '../../db/supabaseRest';
 import queryClient from '../../providers/queryClient';
+import { setBackendReachable } from './networkUtils';
 
 const STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const STALE_WARN_MS = 12 * 60 * 60 * 1000; // 12 hours (offline warning threshold)
@@ -121,21 +122,22 @@ export default function OfflineStatusBar() {
     const checkConnection = async () => {
       if (!isBrowserOnline()) { if (active) setOnline(false); return; }
       try {
-        await Promise.race([
-          sbSelect('products', { select: 'code', limit: 1 }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Connection check timed out')), 8000)),
-        ]);
+        await checkSupabaseConnection();
+        setBackendReachable(true);
         if (active) setOnline(true);
       } catch {
+        setBackendReachable(false);
         if (active) setOnline(false);
       }
     };
-    const onOnline = () => { checkConnection(); refreshCounts(); };
+    const onOnline = () => { setBackendReachable(null); checkConnection(); refreshCounts(); };
     const onOffline = () => {
+      setBackendReachable(false);
       setOnline(false);
       showToast('You can continue selling products while offline.');
       refreshCounts();
     };
+    const onBackendReachability = (event) => setOnline(event.detail === true && navigator.onLine !== false);
     const onDbBlocked = (e) => {
       const msg = e?.detail?.message || 'Please close other shop tabs and refresh this page.';
       console.error('[OfflineStatusBar] DB blocked:', msg);
@@ -150,18 +152,18 @@ export default function OfflineStatusBar() {
     };
     window.addEventListener('online', onOnline);
     checkConnection();
-    const connectionTimer = setInterval(checkConnection, 30 * 1000);
     const onDatabaseUpdated = () => showToast('offline database updated.');
     window.addEventListener('offline-database-updated', onDatabaseUpdated);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('royal-backend-reachability', onBackendReachability);
     window.addEventListener('royal-inventory-db-blocked', onDbBlocked);
     window.addEventListener('royal-inventory-db-update-required', onDbUpdateRequired);
     return () => {
       active = false;
-      clearInterval(connectionTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline-database-updated', onDatabaseUpdated);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('royal-backend-reachability', onBackendReachability);
       window.removeEventListener('royal-inventory-db-blocked', onDbBlocked);
       window.removeEventListener('royal-inventory-db-update-required', onDbUpdateRequired);
     };

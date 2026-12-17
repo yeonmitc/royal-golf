@@ -7,7 +7,8 @@ import { sbDelete, sbInsert, sbSelect, sbUpdate } from '../db/supabaseRest';
 import { useEmployees } from '../features/employees/employeesHooks';
 import { readFileDatabase } from '../features/offline/fileDatabase';
 import { getMeta } from '../features/offline/offlineDB';
-import { fetchReferenceExchangeRates, fetchShopExchangeRates, readShopExchangeRates, saveShopExchangeRates, updateShopExchangeRates } from '../features/sales/shopExchangeRates';
+import { isBrowserOnline } from '../features/offline/networkUtils';
+import { fetchReferenceExchangeRates, getShopExchangeRatesLocalFirst, readShopExchangeRates, saveShopExchangeRates, updateShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { getThreeStaffDailyRate, getThreeStaffShiftsForDate, getWeekendNewShiftsForDate } from '../features/employees/threeStaffSchedule';
 import { useAdminStore } from '../store/adminStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -21,6 +22,7 @@ export default function SchedulerPage() {
   const [rateError, setRateError] = useState('');
   const [rateSaving, setRateSaving] = useState(false);
   const refreshReferenceRates = useCallback(async () => {
+    if (!isBrowserOnline()) return;
     setRateLoading(true);
     setRateError('');
     try {
@@ -35,11 +37,12 @@ export default function SchedulerPage() {
     }
   }, []);
   useEffect(() => {
-    refreshReferenceRates();
-    fetchShopExchangeRates()
-      .then((rates) => setShopRates((current) => ({ ...current, krw: rates.krw, usd: rates.usd })))
-      .catch(() => setRateError('Shop 환율을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'));
-  }, [refreshReferenceRates]);
+    let active = true;
+    getShopExchangeRatesLocalFirst()
+      .then((rates) => { if (active) setShopRates(rates); })
+      .catch(() => { if (active) setRateError('Shop 환율을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); });
+    return () => { active = false; };
+  }, []);
   const saveRates = async () => {
     if (rateSaving) return;
     const admin = useAdminStore.getState();
@@ -215,6 +218,10 @@ export default function SchedulerPage() {
   const [payrollCalculating, setPayrollCalculating] = useState(false);
   const payrollResultRef = useRef(null);
   useEffect(() => {
+    if (!isBrowserOnline()) {
+      setHolidays(new Map());
+      return;
+    }
     sbSelect('scheduler_holidays', { select: 'holiday_date,name,holiday_type,scope', limit: 500 })
       .then((data) => setHolidays(new Map((data || []).map((row) => [row.holiday_date, row]))))
       .catch(() => setHolidayError('공휴일 정보를 불러오지 못했습니다. 페이지를 새로고침해 주세요.'));
@@ -258,6 +265,10 @@ export default function SchedulerPage() {
 
   useEffect(() => {
     if (paidPeriodsLoaded) return;
+    if (!isBrowserOnline()) {
+      setPaidPeriodsLoaded(true);
+      return;
+    }
     sbSelect('payroll_paid_periods', {
       select: 'pay_date,period_start,period_end',
       limit: 500,
@@ -657,9 +668,9 @@ export default function SchedulerPage() {
     };
     try {
       setLoading(true);
-      if (!navigator.onLine) {
-        if (!await loadCachedMonth()) throw new Error('SCHEDULE_CACHE_MISSING');
-        return;
+      if (await loadCachedMonth()) return;
+      if (!isBrowserOnline()) {
+        throw new Error('SCHEDULE_CACHE_MISSING');
       }
       const baseQuery = {
         filters: [
@@ -700,7 +711,7 @@ export default function SchedulerPage() {
       }
     } catch (e) {
       const msg = String(e?.message || e);
-      if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(msg)) {
+      if (!isBrowserOnline() || /failed to fetch|networkerror|load failed|offline_backend_unreachable/i.test(msg)) {
         try {
           if (await loadCachedMonth()) return;
         } catch (cacheError) {

@@ -19,7 +19,7 @@ import { getMeta, isBrowserOnline } from '../features/offline/offlineDB';
 import { fetchMonthlyAttendance } from '../features/attendance/attendanceApi';
 import { fetchChecklistDailyMonth } from '../features/checklist/checklistApi';
 import { fetchEmployees } from '../features/employees/employeesApi';
-import { fetchShopExchangeRates, readShopExchangeRates } from '../features/sales/shopExchangeRates';
+import { getShopExchangeRatesLocalFirst, readShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { sbSelect } from '../db/supabaseRest';
 
 const dateKey = (date) =>
@@ -151,13 +151,7 @@ export default function HomePage() {
   useEffect(() => {
     const updateRates = () => setRates(readShopExchangeRates());
     window.addEventListener('shop-exchange-rates-changed', updateRates);
-    if (isBrowserOnline()) fetchShopExchangeRates().catch(() => {});
-    else
-      readFileDatabase()
-        .then((saved) => {
-          if (saved?.exchangeRates) setRates(saved.exchangeRates);
-        })
-        .catch(() => {});
+    getShopExchangeRatesLocalFirst().then(setRates).catch(() => {});
     return () => window.removeEventListener('shop-exchange-rates-changed', updateRates);
   }, []);
   useEffect(() => {
@@ -180,7 +174,11 @@ export default function HomePage() {
       return [employees, schedules, attendance || [], checklists || []];
     };
     const loadStaff = async () => {
-      if (!isBrowserOnline()) return loadCachedStaff();
+      try {
+        return await loadCachedStaff();
+      } catch (error) {
+        if (!isBrowserOnline()) throw error;
+      }
       try {
         return await Promise.all([
           fetchEmployees(),
@@ -290,7 +288,13 @@ export default function HomePage() {
       const folder = await chooseDatabaseFolder();
       setFolderName(folder.name);
       setFolderPath('');
-      setStatus('Folder connected. Sync Database to create the local files.');
+      setComparison(null);
+      setStatus('Checking files in the selected folder...');
+      if (isBrowserOnline()) {
+        const data = await getDatabaseComparison();
+        setComparison(data);
+        setStatus(data.mismatch ? 'Missing or outdated files are marked red. Sync Database to update them.' : 'All database files match.');
+      }
     } catch (error) {
       if (error?.name !== 'AbortError') setStatus('Could not select folder. Use Chrome or Edge.');
     }
@@ -483,7 +487,7 @@ export default function HomePage() {
             size="sm"
             type="button"
             onClick={syncDatabase}
-            disabled={(supportsFolder && (!folderName || databaseMatched)) || !isBrowserOnline()}
+            disabled={(supportsFolder && !folderName) || !isBrowserOnline() || syncing}
             loading={syncing}
             style={{
               width: 'auto',
@@ -583,7 +587,7 @@ export default function HomePage() {
             ].map(([label, key]) => {
               const localCount = key === 'photos' ? comparison.photoFiles : comparison.local[key];
               const onlineCount = comparison.online[key];
-              const matched = localCount === onlineCount;
+              const matched = localCount === onlineCount && !comparison.missingKeys?.includes(key);
               return (
                 <span
                   key={key}

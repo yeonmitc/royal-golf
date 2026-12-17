@@ -1,3 +1,5 @@
+import { isBackendReachabilityKnown, isBrowserOnline, setBackendReachable } from '../features/offline/networkUtils';
+
 function normalizeEnvValue(v) {
   return String(v ?? '')
     .trim()
@@ -69,10 +71,33 @@ function buildUrl(path, query) {
   return u.toString();
 }
 
-async function request(path, { method = 'GET', query, body, headers } = {}) {
-  if (!hasSupabaseConfig()) {
-    throw new Error('SUPABASE_CONFIG_MISSING');
+let reachabilityProbe = null;
+
+export async function checkSupabaseConnection() {
+  if (!isBrowserOnline()) throw new Error('OFFLINE_BACKEND_UNREACHABLE');
+  if (!hasSupabaseConfig()) throw new Error('SUPABASE_CONFIG_MISSING');
+  if (isBackendReachabilityKnown()) return;
+  if (!reachabilityProbe) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    reachabilityProbe = fetch(buildUrl('/rest/v1/products', { select: 'code', limit: 1 }), {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+      signal: controller.signal,
+    }).then(() => {
+      setBackendReachable(true);
+    }).catch((error) => {
+      setBackendReachable(false);
+      throw error;
+    }).finally(() => {
+      clearTimeout(timer);
+      reachabilityProbe = null;
+    });
   }
+  return reachabilityProbe;
+}
+
+async function request(path, { method = 'GET', query, body, headers } = {}) {
+  await checkSupabaseConnection();
 
   const url = String(path || '').startsWith('http') ? String(path) : buildUrl(path, query);
 
@@ -121,6 +146,9 @@ async function request(path, { method = 'GET', query, body, headers } = {}) {
     } catch {
       return text;
     }
+  } catch (error) {
+    if (error instanceof TypeError || error?.name === 'AbortError') setBackendReachable(false);
+    throw error;
   } finally {
     clearTimeout(timer);
   }

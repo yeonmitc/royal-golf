@@ -23,8 +23,8 @@ export async function getGuides({ refresh = false } = {}) {
       if (Array.isArray(parsed)) cached = parsed;
     } catch { /* ignore */ }
   }
-  if (!isBrowserOnline()) return cached || [];
   if (!refresh && cached) return cached;
+  if (!isBrowserOnline()) return [];
 
   try {
     const guides = await sbSelect('guides', {

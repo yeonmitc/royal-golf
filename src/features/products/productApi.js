@@ -4,7 +4,7 @@ import { sbDelete, sbInsert, sbSelect, sbUpdate, sbRpc, getPhotoPublicUrl, uploa
 import { requireAdminOrThrow } from '../../utils/admin';
 import codePartsSeed from '../../db/seed/seed-code-parts.json';
 import { getSizeOptionsByCode } from '../../utils/sizeMapper';
-import { buildOfflineInventoryList, getCachedProductByCode } from '../offline/offlineDB';
+import { buildOfflineInventoryList, getAllCachedProducts, getCachedProductByCode, isBrowserOnline } from '../offline/offlineDB';
 import { processDetailPhoto, generateThumbnail, validatePhotoFile } from '../../utils/imageUtils';
 
 const SIZE_ORDER = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '7XL', '8XL', 'Free'];
@@ -82,7 +82,7 @@ const SIZE_TO_COLUMN = {
 };
 
 function isNetworkFailure(err) {
-  if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return true;
+  if (!isBrowserOnline()) return true;
   const msg = String(err?.message || '');
   return (
     msg === 'SUPABASE_CONFIG_MISSING' ||
@@ -260,13 +260,16 @@ export async function getProductByCode(code) {
   if (!code) return null;
   const c = String(code).trim();
 
+  const localProduct = await getCachedProductByCode(c);
+  if (localProduct) return normalizeProductRow(localProduct);
+
   const { getDatabaseFolder } = await import('../offline/fileDatabase');
   if (await getDatabaseFolder().catch(() => null)) {
     const cached = await getCachedProductByCode(c);
     if (cached) return normalizeProductRow(cached);
   }
 
-  const forceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const forceOffline = !isBrowserOnline();
 
   if (forceOffline) {
     try {
@@ -333,6 +336,12 @@ export async function getInventoryByCode(code) {
   if (!code) return [];
   const c = String(code).trim();
 
+  const cachedProduct = await getCachedProductByCode(c);
+  if (cachedProduct?.sizes_json) {
+    const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
+    return (localProduct?.sizes || []).map((row) => ({ ...row, sizeDisplay: row.size }));
+  }
+
   const { getDatabaseFolder } = await import('../offline/fileDatabase');
   if (await getDatabaseFolder().catch(() => null)) {
     const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
@@ -341,7 +350,7 @@ export async function getInventoryByCode(code) {
     }
   }
 
-  const forceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const forceOffline = !isBrowserOnline();
 
   if (forceOffline) {
     try {
@@ -434,10 +443,9 @@ export async function getProductInventoryList() {
   const { readFileDatabase } = await import('../offline/fileDatabase');
   const desktopSnapshot = await readFileDatabase().catch(() => null);
   if (desktopSnapshot?.products) return buildOfflineInventoryList();
-  // Skip network requests entirely when the browser reports no connection.
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return buildOfflineInventoryList();
-  }
+  const localProducts = await getAllCachedProducts();
+  if (localProducts.length > 0) return buildOfflineInventoryList();
+  if (!isBrowserOnline()) return [];
   try {
     const [productsRaw, inventoriesRaw, errorStocksRaw] = await Promise.all([
       sbSelect('products', {

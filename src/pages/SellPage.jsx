@@ -28,7 +28,7 @@ import ProductScanResult from '../features/products/components/ProductScanResult
 import { hasFixedWhiteSaleColor } from '../features/products/mixColorRules';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
 import { convertPhpPaymentAmount } from '../features/sales/paymentConversion';
-import { fetchShopExchangeRates, readShopExchangeRates } from '../features/sales/shopExchangeRates';
+import { getShopExchangeRatesLocalFirst, readShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { copyTextToClipboard, formatSaleCopyLine } from '../features/sales/salesClipboard';
 import { useCartStore } from '../store/cartStore';
 import { normalizeAppError } from '../utils/errorHandler';
@@ -133,7 +133,7 @@ export default function SellPage({ calculatorRoute = false }) {
     return () => media.removeEventListener('change', onChange);
   }, []);
   useEffect(() => {
-    if (isBrowserOnline()) fetchShopExchangeRates().then((rates) => {
+    getShopExchangeRatesLocalFirst().then((rates) => {
       setShopRates(rates);
       if (calculatorRoute) setCalculatorRates(readCalculatorRates(rates));
     }).catch(() => {});
@@ -210,8 +210,7 @@ export default function SellPage({ calculatorRoute = false }) {
     setCalculatorUsdInput('');
     setCalculatorPhp('');
     setCalculatorOpen(true);
-    if (!isBrowserOnline()) return;
-    fetchShopExchangeRates()
+    getShopExchangeRatesLocalFirst()
       .then((latest) => {
         setShopRates(latest);
         setCalculatorRates(readCalculatorRates(latest));

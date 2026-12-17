@@ -41,11 +41,9 @@ export async function refreshInventorySalesQuantities() {
 }
 
 async function getCachedQuantities(period) {
-  if (!isBrowserOnline()) {
-    const snapshot = await readFileDatabase();
-    if (Array.isArray(snapshot?.salesQuantities?.[period])) {
-      return new Map(snapshot.salesQuantities[period]);
-    }
+  const snapshot = await readFileDatabase().catch(() => null);
+  if (Array.isArray(snapshot?.salesQuantities?.[period])) {
+    return new Map(snapshot.salesQuantities[period]);
   }
   const cache = await getMeta(SALES_QUANTITIES_CACHE_KEY);
   return Array.isArray(cache?.[period]) ? new Map(cache[period]) : null;
@@ -73,8 +71,9 @@ async function getSalesQuantitiesSince(cutoff) {
   return quantities;
 }
 
-export function getSalesQuantitiesAllTime() {
-  if (!isBrowserOnline()) return getCachedQuantities('all');
+export async function getSalesQuantitiesAllTime() {
+  const cached = await getCachedQuantities('all');
+  if (cached || !isBrowserOnline()) return cached;
   return getSalesQuantitiesSince(null).then(async (quantities) => {
     const cache = await getMeta(SALES_QUANTITIES_CACHE_KEY, {});
     await setMeta(SALES_QUANTITIES_CACHE_KEY, { ...cache, all: [...quantities] });
@@ -83,7 +82,8 @@ export function getSalesQuantitiesAllTime() {
 }
 
 export async function getSalesQuantitiesForLastSixMonths() {
-  if (!isBrowserOnline()) return getCachedQuantities('recent');
+  const cached = await getCachedQuantities('recent');
+  if (cached || !isBrowserOnline()) return cached;
   const now = new Date();
   const cutoff = new Date(now);
   cutoff.setDate(1);

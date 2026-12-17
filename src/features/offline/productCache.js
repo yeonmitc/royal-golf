@@ -8,7 +8,7 @@ export async function getAllCachedProducts() {
     try {
       const { readFileDatabase } = await import('./fileDatabase');
       const snapshot = await readFileDatabase();
-      if (snapshot?.products) return snapshot.products;
+      if (snapshot) return Array.isArray(snapshot.products) ? snapshot.products : [];
     } catch (error) {
       console.warn('[offlineDB] File database unavailable; using IndexedDB:', error);
     }
