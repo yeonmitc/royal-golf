@@ -424,6 +424,8 @@ const ICON_MAP = {
   refund: RefundIcon,
   exchange: RefreshIcon,
   person: PersonIcon,
+  edit: PencilIcon,
+  pencil: PencilIcon,
   trash: TrashIcon,
   delete: TrashIcon,
   check: CheckIcon,

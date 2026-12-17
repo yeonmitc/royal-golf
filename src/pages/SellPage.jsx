@@ -67,6 +67,22 @@ function formatCalculatorInput(value) {
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
+function roundPhpToTen(value) {
+  return Math.ceil(value / 100) * 100;
+}
+
+function reverseKrwToPhp(krwAmount, krwRate) {
+  const kw = Number(krwAmount);
+  if (!Number.isFinite(kw) || kw <= 0 || !(krwRate > 0)) return '';
+  return String(roundPhpToTen(kw / krwRate));
+}
+
+function reverseUsdToPhp(usdAmount, usdRate) {
+  const ud = Number(usdAmount);
+  if (!Number.isFinite(ud) || ud <= 0 || !(usdRate > 0)) return '';
+  return String(roundPhpToTen(ud * usdRate));
+}
+
 const CALCULATOR_RATES_KEY = 'royal_calculator_rates_v1';
 
 function readCalculatorOverrides() {
@@ -105,6 +121,8 @@ export default function SellPage({ calculatorRoute = false }) {
   const [calculatorRateEditor, setCalculatorRateEditor] = useState('');
   const [paymentCurrency, setPaymentCurrency] = useState('PHP');
   const [shopRates, setShopRates] = useState(readShopExchangeRates);
+  const [calculatorKrwInput, setCalculatorKrwInput] = useState('');
+  const [calculatorUsdInput, setCalculatorUsdInput] = useState('');
   useEffect(() => {
     setCalculatorOpen(calculatorRoute);
   }, [calculatorRoute]);
@@ -123,6 +141,44 @@ export default function SellPage({ calculatorRoute = false }) {
   const calculatorAmount = Number(calculatorPhp) || 0;
   const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
   const calculatorUsd = convertPhpPaymentAmount(calculatorAmount, 'USD', calculatorRates.usd);
+
+  const syncCalculatorInputs = (amount, rates) => {
+    const krw = convertPhpPaymentAmount(amount, 'KRW', rates.krw);
+    const usd = convertPhpPaymentAmount(amount, 'USD', rates.usd);
+    setCalculatorKrwInput(krw != null ? String(krw) : '');
+    setCalculatorUsdInput(usd != null ? String(usd) : '');
+  };
+
+  const handlePhpChange = (next) => {
+    setCalculatorPhp(next);
+    const amt = Number(next) || 0;
+    syncCalculatorInputs(amt, calculatorRates);
+  };
+
+  const handleKrwInputChange = (next) => {
+    setCalculatorKrwInput(next);
+    const clean = next.replace(/,/g, '');
+    if (clean === '') { setCalculatorPhp(''); setCalculatorUsdInput(''); return; }
+    if (!/^\d+$/.test(clean)) return;
+    const php = reverseKrwToPhp(clean, calculatorRates.krw);
+    if (!php) return;
+    setCalculatorPhp(php);
+    const usd = convertPhpPaymentAmount(Number(php), 'USD', calculatorRates.usd);
+    setCalculatorUsdInput(usd != null ? String(usd) : '');
+  };
+
+  const handleUsdInputChange = (next) => {
+    setCalculatorUsdInput(next);
+    const clean = next.replace(/,/g, '');
+    if (clean === '') { setCalculatorPhp(''); setCalculatorKrwInput(''); return; }
+    if (!/^\d+$/.test(clean)) return;
+    const php = reverseUsdToPhp(clean, calculatorRates.usd);
+    if (!php) return;
+    setCalculatorPhp(php);
+    const krw = convertPhpPaymentAmount(Number(php), 'KRW', calculatorRates.krw);
+    setCalculatorKrwInput(krw != null ? String(krw) : '');
+  };
+
   const toggleCalculatorRateEditor = (currency) => {
     if (calculatorRateEditor === currency) {
       setCalculatorRateEditor('');
@@ -138,14 +194,21 @@ export default function SellPage({ calculatorRoute = false }) {
       return;
     }
     saveCalculatorRate(currency, rate);
-    setCalculatorRates((current) => ({ ...current, [currency]: rate }));
+    const nextRates = { ...calculatorRates, [currency]: rate };
+    setCalculatorRates(nextRates);
     setCalculatorRateEditor('');
+    // Re-sync all fields with new rates (keep Php as source)
+    const phpAmt = Number(calculatorPhp) || 0;
+    syncCalculatorInputs(phpAmt, nextRates);
   };
   const openCalculator = () => {
     const rates = readCalculatorRates();
     setCalculatorRates(rates);
     setCalculatorRateDraft('');
     setCalculatorRateEditor('');
+    setCalculatorKrwInput('');
+    setCalculatorUsdInput('');
+    setCalculatorPhp('');
     setCalculatorOpen(true);
     if (!isBrowserOnline()) return;
     fetchShopExchangeRates()
@@ -156,13 +219,15 @@ export default function SellPage({ calculatorRoute = false }) {
       .catch(() => {});
   };
   const pressCalculatorKey = (key) => {
-    if (key === 'C') return setCalculatorPhp('');
-    if (key === '⌫') return setCalculatorPhp((current) => current.slice(0, -1));
-    setCalculatorPhp((current) => {
+    if (key === 'C') return handlePhpChange('');
+    if (key === '⌫') return handlePhpChange(String(calculatorPhp || '').slice(0, -1));
+    const next = (() => {
+      const current = String(calculatorPhp || '');
       if (key === '.' && current.includes('.')) return current;
-      const next = `${current}${key}`;
-      return /^\d{0,9}(?:\.\d{0,2})?$/.test(next) ? next : current;
-    });
+      const candidate = `${current}${key}`;
+      return /^\d{0,9}(?:\.\d{0,2})?$/.test(candidate) ? candidate : current;
+    })();
+    handlePhpChange(next);
   };
   const navigate = useNavigate();
   const { showToast, showAppError } = useToast();
@@ -961,16 +1026,27 @@ export default function SellPage({ calculatorRoute = false }) {
             value={calculatorMobile ? calculatorPhp : formatCalculatorInput(calculatorPhp)}
             onChange={(e) => {
               const next = e.target.value.replace(/,/g, '');
-              if (/^\d{0,9}(?:\.\d{0,2})?$/.test(next)) setCalculatorPhp(next);
+              if (next === '' || /^\d{0,9}(?:\.\d{0,2})?$/.test(next)) handlePhpChange(next);
             }}
-            placeholder="페소 금액 입력"
+            placeholder="Enter PHP to convert to USD / KRW"
           />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
-              <button type="button" onClick={() => toggleCalculatorRateEditor('krw')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'krw'}>
-                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>KRW 원</span>
-                {calculatorKrw != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`₩${calculatorKrw.toLocaleString('en-US')}`}</strong>}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'end', justifyContent: 'space-between', gap: 4, marginBottom: 6 }}>
+                <span className="text-sm" style={{ color: 'var(--text-muted)' }}>KRW 원</span>
+                <Button type="button" variant="ghost" size="sm" icon="edit" aria-label="Edit KRW rate" onClick={() => toggleCalculatorRateEditor('krw')} style={{ padding: '2px 6px', minWidth: 0 }} />
+              </div>
+              <Input
+                label={null}
+                type={calculatorMobile ? 'number' : 'text'}
+                inputMode="decimal"
+                value={calculatorMobile ? calculatorKrwInput : formatCalculatorInput(calculatorKrwInput)}
+                onChange={(e) => {
+                  const next = e.target.value.replace(/,/g, '');
+                  if (next === '' || /^\d+$/.test(next)) handleKrwInputChange(next);
+                }}
+                placeholder="원"
+              />
               {calculatorRateEditor === 'krw' && (
                 <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
                   <Input label="1 PHP = KRW" type={calculatorMobile ? 'number' : 'text'} inputMode="decimal" value={calculatorMobile ? calculatorRateDraft : formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('krw'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
@@ -979,10 +1055,21 @@ export default function SellPage({ calculatorRoute = false }) {
               )}
             </div>
             <div className="page-card" style={{ padding: 12, minWidth: 0 }}>
-              <button type="button" onClick={() => toggleCalculatorRateEditor('usd')} style={{ width: '100%', padding: 0, border: 0, background: 'none', textAlign: 'left', cursor: 'pointer' }} aria-expanded={calculatorRateEditor === 'usd'}>
-                <span className="text-sm" style={{ display: 'block', color: 'var(--text-muted)' }}>USD 달러</span>
-                {calculatorUsd != null && <strong style={{ color: 'var(--gold-soft)', overflowWrap: 'anywhere' }}>{`$${calculatorUsd.toLocaleString('en-US')}`}</strong>}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'end', justifyContent: 'space-between', gap: 4, marginBottom: 6 }}>
+                <span className="text-sm" style={{ color: 'var(--text-muted)' }}>USD 달러</span>
+                <Button type="button" variant="ghost" size="sm" icon="edit" aria-label="Edit USD rate" onClick={() => toggleCalculatorRateEditor('usd')} style={{ padding: '2px 6px', minWidth: 0 }} />
+              </div>
+              <Input
+                label={null}
+                type={calculatorMobile ? 'number' : 'text'}
+                inputMode="decimal"
+                value={calculatorMobile ? calculatorUsdInput : formatCalculatorInput(calculatorUsdInput)}
+                onChange={(e) => {
+                  const next = e.target.value.replace(/,/g, '');
+                  if (next === '' || /^\d+$/.test(next)) handleUsdInputChange(next);
+                }}
+                placeholder="$"
+              />
               {calculatorRateEditor === 'usd' && (
                 <div style={{ display: 'flex', alignItems: 'end', gap: 4, marginTop: 8 }}>
                   <Input label="1 USD = PHP" type={calculatorMobile ? 'number' : 'text'} inputMode="decimal" value={calculatorMobile ? calculatorRateDraft : formatCalculatorInput(calculatorRateDraft)} onChange={(e) => { const next = e.target.value.replace(/,/g, ''); if (/^\d{0,9}(?:\.\d{0,6})?$/.test(next)) setCalculatorRateDraft(next); }} onKeyDown={(e) => { if (e.key === 'Enter') applyCalculatorRate('usd'); }} containerStyle={{ flex: 1, minWidth: 0 }} />
