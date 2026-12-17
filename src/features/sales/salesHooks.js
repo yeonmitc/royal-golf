@@ -34,6 +34,7 @@ export function useSalesHistoryFiltered({ fromDate, toDate, query }) {
       { fromDate: fromDate || '', toDate: toDate || '', query: query || '' },
     ],
     queryFn: () => getSalesHistoryFilteredResult({ fromDate, toDate, query }),
+    networkMode: 'always', // IndexedDB history must load while offline.
     // Avoid repeating the same history request during immediate remount/focus.
     // Checkout and sale mutations invalidate this query when data changes.
     staleTime: 15 * 1000,

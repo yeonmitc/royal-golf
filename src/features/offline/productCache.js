@@ -5,14 +5,12 @@ import { getSizeOptionsByCode } from '../../utils/sizeMapper';
 
 export async function getAllCachedProducts() {
   try {
-    if (!isBrowserOnline()) {
-      try {
-        const { readFileDatabase } = await import('./fileDatabase');
-        const snapshot = await readFileDatabase();
-        if (snapshot?.products) return snapshot.products;
-      } catch (error) {
-        console.warn('[offlineDB] File database unavailable; using IndexedDB:', error);
-      }
+    try {
+      const { readFileDatabase } = await import('./fileDatabase');
+      const snapshot = await readFileDatabase();
+      if (snapshot?.products) return snapshot.products;
+    } catch (error) {
+      console.warn('[offlineDB] File database unavailable; using IndexedDB:', error);
     }
     return await db.table('product_cache').toArray();
   } catch (e) {
@@ -64,7 +62,7 @@ export async function buildOfflineInventoryList() {
   const products = await getAllCachedProducts();
   const availMap = await getOfflineAvailableInventoryMap();
   return products
-    .filter((p) => String(p.code || '').trim() && p.sizes_json)
+    .filter((p) => String(p.code || '').trim())
     .map((p) => {
       const code = String(p.code).trim();
       const sizeMap = availMap.get(code) || new Map();
@@ -75,12 +73,14 @@ export async function buildOfflineInventoryList() {
       return {
         code,
         name: p.name || '',
+        nameKo: p.name || '',
         categoryCode: code[0] || '',
         genderCode: code[1] || '',
         typeCode: code.split('-')[1] || '',
         totalStock: sizes.reduce((sum, s) => sum + (Number(s.stockQty) || 0), 0),
         sizes,
         salePrice: p.sale_price || 0,
+        salePricePhp: p.sale_price || 0,
         free_gift: p.free_gift || false,
         mixColors: Array.isArray(p.mix_colors) ? p.mix_colors : [],
         photoPath: p.photo_path ?? null,
@@ -95,7 +95,8 @@ export async function buildOfflineInventoryList() {
 
 export async function getCachedProductByCode(code) {
   try {
-    if (!isBrowserOnline()) {
+    const { getDatabaseFolder } = await import('./fileDatabase');
+    if (!isBrowserOnline() || await getDatabaseFolder().catch(() => null)) {
       const products = await getAllCachedProducts();
       return products.find((row) => row.code === String(code || '').trim()) || null;
     }

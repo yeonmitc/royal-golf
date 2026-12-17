@@ -260,6 +260,12 @@ export async function getProductByCode(code) {
   if (!code) return null;
   const c = String(code).trim();
 
+  const { getDatabaseFolder } = await import('../offline/fileDatabase');
+  if (await getDatabaseFolder().catch(() => null)) {
+    const cached = await getCachedProductByCode(c);
+    if (cached) return normalizeProductRow(cached);
+  }
+
   const forceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
   if (forceOffline) {
@@ -326,6 +332,14 @@ export async function getProductByCode(code) {
 export async function getInventoryByCode(code) {
   if (!code) return [];
   const c = String(code).trim();
+
+  const { getDatabaseFolder } = await import('../offline/fileDatabase');
+  if (await getDatabaseFolder().catch(() => null)) {
+    const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
+    if (localProduct?.sizes?.length) {
+      return localProduct.sizes.map((row) => ({ ...row, sizeDisplay: row.size }));
+    }
+  }
 
   const forceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -417,6 +431,9 @@ export async function getProductWithInventory(code) {
  * - ProductListTable 용
  */
 export async function getProductInventoryList() {
+  const { readFileDatabase } = await import('../offline/fileDatabase');
+  const desktopSnapshot = await readFileDatabase().catch(() => null);
+  if (desktopSnapshot?.products) return buildOfflineInventoryList();
   // Skip network requests entirely when the browser reports no connection.
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return buildOfflineInventoryList();

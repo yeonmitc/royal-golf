@@ -39,6 +39,10 @@ export async function syncProductsToCache({ onInfo, force: _force = false } = {}
         }),
       ]);
 
+      if (products?.length && !inventories?.length) {
+        throw new Error('INVENTORY_SYNC_EMPTY');
+      }
+
       const invByCode = new Map((inventories || []).map((r) => [String(r?.code || '').trim(), r]));
       const errorByCode = new Map((errorStocks || []).map((r) => [String(r?.code || '').trim(), r]));
 

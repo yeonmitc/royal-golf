@@ -25,6 +25,7 @@ export function useChecklistDaily(checkDate, options = {}) {
   return useQuery({
     queryKey: ['checklist', 'daily', checkDate],
     queryFn: () => fetchChecklistDaily(checkDate),
+    networkMode: 'always',
     staleTime: 1000 * 15,
     ...options,
   });
@@ -34,6 +35,7 @@ export function useChecklistDailyMonth(year, month) {
   return useQuery({
     queryKey: ['checklist', 'daily-month', year, month],
     queryFn: () => fetchChecklistDailyMonth(year, month),
+    networkMode: 'always',
     staleTime: 1000 * 15,
   });
 }

@@ -71,7 +71,7 @@ export async function fetchChecklistSummary({ year, month }) {
   return Array.isArray(rows) ? rows : [];
 }
 
-export async function fetchChecklistDaily(checkDate) {
+export async function fetchChecklistDaily(checkDate, { refresh = false } = {}) {
   const fetchOfflineRow = async () => {
     try {
       return await getOfflineChecklistDaily(checkDate);
@@ -79,6 +79,15 @@ export async function fetchChecklistDaily(checkDate) {
       return null;
     }
   };
+
+  if (!refresh) {
+    const pending = await fetchOfflineRow();
+    if (pending) return pending;
+    const snapshot = await readFileDatabase().catch(() => null);
+    if (Array.isArray(snapshot?.checklist)) {
+      return snapshot.checklist.find((row) => row.check_date === checkDate) || null;
+    }
+  }
 
   if (!isBrowserOnline()) {
     const pending = await fetchOfflineRow();
@@ -101,9 +110,22 @@ export async function fetchChecklistDaily(checkDate) {
   }
 }
 
-export async function fetchChecklistDailyMonth(year, month) {
+export async function fetchChecklistDailyMonth(year, month, { refresh = false } = {}) {
   const start = `${year}-${String(month).padStart(2, '0')}-01`;
   const end = new Date(year, month, 0).toISOString().slice(0, 10);
+
+  if (!refresh) {
+    const snapshot = await readFileDatabase().catch(() => null);
+    if (Array.isArray(snapshot?.checklist)) {
+      const byDate = new Map(snapshot.checklist
+        .filter((row) => row.check_date >= start && row.check_date <= end)
+        .map((row) => [row.check_date, row]));
+      for (const row of await getOfflineChecklistDailyMonth(year, month)) {
+        byDate.set(row.check_date, row);
+      }
+      return [...byDate.values()];
+    }
+  }
 
   let serverRows = [];
   let serverAvailable = isBrowserOnline();

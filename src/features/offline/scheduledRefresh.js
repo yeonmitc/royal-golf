@@ -31,7 +31,10 @@ async function runScheduledRefreshOnce() {
     if (!needed) return;
     console.info('[offlineSync] Scheduled refresh triggered');
     const { syncAllOfflineToServer } = await import('./syncManager');
-    await syncAllOfflineToServer();
+    const syncResults = await syncAllOfflineToServer();
+    if (Object.values(syncResults).some((result) => result?.error || result?.failed > 0)) {
+      throw new Error('PENDING_QUEUE_SYNC_FAILED');
+    }
     const { getDatabaseFolder, hasDatabaseFolderPermission } = await import('./fileDatabase');
     if (await getDatabaseFolder()) {
       if (!await hasDatabaseFolderPermission()) return;

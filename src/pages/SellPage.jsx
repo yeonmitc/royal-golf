@@ -489,9 +489,9 @@ export default function SellPage({ calculatorRoute = false }) {
 
       clearCart();
       if (result && result.isOffline) {
-        showToast(
-          'Sale saved on this device. This sale will be synced when the internet connection is restored.'
-        );
+        showToast(navigator.onLine
+          ? 'Sale saved locally. Server sync started.'
+          : 'Sale saved on this device. This sale will be synced when the internet connection is restored.');
       }
 
       // Navigate immediately; clipboard copy runs in background and reports via global toast.

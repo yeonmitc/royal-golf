@@ -41,7 +41,7 @@ async function fetchReferenceData(keys = null) {
     needed('employees') ? fetchEmployees({ refresh: true }) : [],
     needed('schedules') ? sbSelect('employee_schedules', { select: 'employee_id,work_date,shift_type,manual_start_time,manual_hours', filters: [{ column: 'work_date', op: 'gte', value: monthStart }, { column: 'work_date', op: 'lte', value: monthEnd }], limit: 1000 }) : [],
     needed('monthlyAttendance') ? fetchMonthlyAttendance(year, month) : [],
-    needed('monthlyChecklist') ? fetchChecklistDailyMonth(year, month) : [],
+    needed('monthlyChecklist') ? fetchChecklistDailyMonth(year, month, { refresh: true }) : [],
     needed('yesterdaySales') ? getSalesHistoryFilteredResult({ fromDate: yesterdayDate, toDate: yesterdayDate }).then((result) => result.rows) : [],
     needed('attendance') ? fetchAllRows('attendance_logs', { filters: [{ column: 'attendance_time', op: 'gte', value: `${monthStart}T00:00:00` }, { column: 'attendance_time', op: 'lt', value: `${nextMonthStart}T00:00:00` }] }) : [],
     needed('checklist') ? fetchAllRows('checklist_daily', { filters: [{ column: 'check_date', op: 'gte', value: monthStart }, { column: 'check_date', op: 'lte', value: monthEnd }] }) : [],
@@ -114,6 +114,7 @@ export async function syncFileDatabase({ requestPermission = false, onProgress }
   }
   await refreshInventorySalesQuantities();
   const referenceData = await fetchReferenceData();
+  await setMeta('yesterday_sales_cache', referenceData.yesterdaySales);
   onProgress?.({ percent: 35, stage: 'Saving photos' });
   const photos = await saveProductPhotos(({ done, total }) => {
     onProgress?.({ percent: 35 + Math.round((done / Math.max(total, 1)) * 30), stage: 'Saving photos' });
@@ -137,7 +138,11 @@ export async function syncMismatchedFileDatabase({ requestPermission = false, on
   const mismatches = Object.keys(comparison.online).filter((key) => comparison.local[key] !== comparison.online[key]);
   const needsPhotos = mismatches.includes('photos') || comparison.photoFiles < comparison.online.photos;
   const needsRates = !comparison.ratesMatch;
-  if (!mismatches.length && !needsPhotos && !needsRates) return comparison;
+  if (!mismatches.length && !needsPhotos && !needsRates) {
+    const { yesterdaySales } = await fetchReferenceData(['yesterdaySales']);
+    await setMeta('yesterday_sales_cache', yesterdaySales);
+    return comparison;
+  }
 
   const keys = new Set();
   const referenceData = {};
@@ -185,6 +190,8 @@ export async function syncMismatchedFileDatabase({ requestPermission = false, on
   await writeFileDatabase({ requestPermission, referenceData, keys: [...keys], writePhotos: needsPhotos, onProgress: ({ done, total }) => {
     onProgress?.({ percent: 65 + Math.round((done / Math.max(total, 1)) * 30), stage: 'Writing changed PC files' });
   } });
+  const { yesterdaySales } = await fetchReferenceData(['yesterdaySales']);
+  await setMeta('yesterday_sales_cache', yesterdaySales);
   onProgress?.({ percent: 95, stage: 'Checking database' });
   const updated = await getDatabaseComparison();
   onProgress?.({ percent: 100, stage: 'Complete' });

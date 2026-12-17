@@ -1,4 +1,5 @@
 import { isBrowserOnline } from './networkUtils';
+import { sbSelect } from '../../db/supabaseRest';
 import { createSyncLoop } from './queueHelpers';
 import {
   getUnsyncedOfflineRefunds,
@@ -13,11 +14,31 @@ const syncRefundLoop = createSyncLoop({
   removeItem: (r) => removeOfflineRefund(r.local_id),
   markFailed: (r, msg) => markOfflineRefundFailed(r.local_id, msg),
   async processItem(r) {
+    const saleRows = await sbSelect('sales', {
+      select: 'id,refunded_at',
+      filters: [{ column: 'id', op: 'eq', value: r.sale_id }],
+      limit: 1,
+    });
+    if (saleRows?.[0]?.refunded_at) return;
+    const refundRows = await sbSelect('refunds', {
+      select: 'sale_id',
+      filters: [{ column: 'sale_id', op: 'eq', value: r.sale_id }],
+      limit: 1,
+    });
+    if (refundRows?.length) throw new Error('REFUND_PARTIALLY_APPLIED');
     const { processRefund } = await import('../sales/salesApiSupabase');
     await processRefund({
       saleId: r.sale_id, reason: r.reason,
       qty: r.qty, code: r.code, size: r.size,
     });
+  },
+  async verifyItem(r) {
+    const rows = await sbSelect('sales', {
+      select: 'refunded_at',
+      filters: [{ column: 'id', op: 'eq', value: r.sale_id }],
+      limit: 1,
+    });
+    if (!rows?.[0]?.refunded_at) throw new Error('Refund could not be verified on the server.');
   },
 });
 

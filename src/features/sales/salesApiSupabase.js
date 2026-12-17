@@ -783,6 +783,24 @@ export async function checkoutCartWithOfflineFallback(payload) {
     return { rows, totalAmount, totalQty };
   };
 
+  // A connected PC folder is the checkout source; queue first, then sync to server.
+  if (browserOnline) {
+    const { getDatabaseFolder } = await import('../offline/fileDatabase');
+    if (await getDatabaseFolder().catch(() => null)) {
+      const result = await saveFromCachedProducts();
+      import('../offline/syncManager')
+        .then(async ({ syncAllOfflineToServer }) => {
+          const synced = await syncAllOfflineToServer();
+          if (synced.sales?.success > 0 && !synced.sales?.failed) {
+            const { notifySaleCompleted } = await import('../offline/notifySaleCompleted');
+            await notifySaleCompleted();
+          }
+        })
+        .catch((error) => console.warn('[checkout] Background server sync failed:', error));
+      return result;
+    }
+  }
+
   // =============================================================
   // STEP 3: EARLY RETURN — OFFLINE PATH (zero Supabase calls)
   // =============================================================
