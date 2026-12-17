@@ -369,6 +369,13 @@ export async function importFolderDatabase({ onProgress } = {}) {
     });
   }
 
+  if (tables.pendingRefunds && Array.isArray(tables.pendingRefunds)) {
+    await db.transaction('rw', db.table('offline_refunds'), async () => {
+      await db.table('offline_refunds').clear();
+      await db.table('offline_refunds').bulkPut(tables.pendingRefunds);
+    });
+  }
+
   if (tables.employees && Array.isArray(tables.employees)) {
     await setMeta('employees_cache', tables.employees);
   }
@@ -400,6 +407,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
     pendingStockChecks: tables.pendingStockChecks?.length || 0,
     pendingAttendance: tables.pendingAttendance?.length || 0,
     pendingChecklist: tables.pendingChecklist?.length || 0,
+    pendingRefunds: tables.pendingRefunds?.length || 0,
     employees: tables.employees?.length || 0,
     schedules: tables.schedules?.length || 0,
   };
