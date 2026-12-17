@@ -1,5 +1,5 @@
 export function isJudyConsignmentCode(code) {
-  return String(code || '').trim().toUpperCase().startsWith('JD');
+  return String(code || '').trim().toUpperCase().startsWith('JW');
 }
 
 export function recognizedRevenue(code, paidAmount) {
