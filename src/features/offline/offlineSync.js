@@ -1,6 +1,8 @@
 // src/features/offline/offlineSync.js
 import { sbInsert, sbRpc, sbSelect, sbUpsert } from '../../db/supabaseRest';
+import { getGuides } from '../guides/guideApi';
 import { MR_MOON_DISCOUNT_GUIDE_ID, PETER_DISCOUNT_GUIDE_ID } from '../guides/guideSelectOptions';
+import { refreshInventorySalesQuantities } from '../products/leastSoldProducts';
 import {
   countUnsyncedOfflineSales,
   getAllCachedProducts,
@@ -38,22 +40,29 @@ export async function syncProductsToCache({ onInfo, force: _force = false } = {}
 
       // We need code, name, sale_price, free_gift, brand label, color label.
       // Also fetch inventories sizes with stock for offline display.
-      const [products, inventories] = await Promise.all([
+      const [products, inventories, errorStocks] = await Promise.all([
         sbSelect('products', {
           select: 'code,name,sale_price,free_gift,no,mix_colors,photo_path,photo_updated_at',
           limit: 5000,
         }),
         sbSelect('inventories', {
-          select: 'code,s,m,l,xl,2xl,3xl,4xl,5xl,6xl,7xl,8xl,free,total_qty',
+          select: 'code,s,m,l,xl,2xl,3xl,4xl,5xl,6xl,7xl,8xl,free,total_qty,check_status,check_updated_at',
+          limit: 5000,
+        }),
+        sbSelect('erro_stock', {
+          select: 'code,memo,checked_at',
+          filters: [{ column: 'checked_at', op: 'is', value: 'null' }],
           limit: 5000,
         }),
       ]);
 
       const invByCode = new Map((inventories || []).map((r) => [String(r?.code || '').trim(), r]));
+      const errorByCode = new Map((errorStocks || []).map((r) => [String(r?.code || '').trim(), r]));
 
       const rows = (products || []).map((p) => {
         const code = String(p.code || '').trim();
         const inv = invByCode.get(code) || null;
+        const error = errorByCode.get(code);
         return {
           code,
           name: String(p.name || '').trim(),
@@ -65,6 +74,9 @@ export async function syncProductsToCache({ onInfo, force: _force = false } = {}
           brand: null,
           color: null,
           sizes_json: inv ? JSON.stringify(inv) : null,
+          check_status: error?.memo ? 'error' : inv?.check_status || 'unchecked',
+          check_updated_at: inv?.check_updated_at || null,
+          error_memo: error?.memo || '',
           updated_at: new Date().toISOString(),
         };
       });
@@ -224,13 +236,19 @@ export async function syncTodaySalesToCache({ onInfo } = {}) {
  * Called by manual "Refresh Data" button and scheduled auto-refresh.
  */
 export async function refreshAllData({ onInfo } = {}) {
-  const results = { products: null, todaySales: null };
+  const results = { products: null, guides: null, todaySales: null };
 
   // Products
   try {
     results.products = await syncProductsToCache({ onInfo, force: true });
   } catch (e) {
     results.products = { error: String(e?.message || e) };
+  }
+
+  try {
+    results.guides = await getGuides({ refresh: true });
+  } catch (e) {
+    results.guides = { error: String(e?.message || e) };
   }
 
   // Today's sales
@@ -244,11 +262,11 @@ export async function refreshAllData({ onInfo } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Scheduled auto-refresh (8:00, 12:00, 15:00 local time)
+// Scheduled auto-refresh (9:00 local time)
 // ---------------------------------------------------------------------------
 
-const SCHEDULED_HOURS = [8, 12, 15]; // 8am, 12pm, 3pm
 let _scheduleIntervalId = null;
+let _scheduledRefreshInFlight = null;
 
 /**
  * Get the most recent scheduled refresh time (in ms) that should have fired.
@@ -256,17 +274,8 @@ let _scheduleIntervalId = null;
  */
 function getLastScheduledTimeMs() {
   const now = new Date();
-  const todayBase = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-
-  // Find the latest scheduled time that has passed today
-  let lastMs = 0;
-  for (const hour of SCHEDULED_HOURS) {
-    const scheduledMs = todayBase + hour * 60 * 60 * 1000;
-    if (Date.now() >= scheduledMs) {
-      lastMs = scheduledMs;
-    }
-  }
-  return lastMs;
+  const scheduled = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime();
+  return Date.now() >= scheduled ? scheduled : 0;
 }
 
 /**
@@ -286,13 +295,27 @@ async function shouldRunScheduledRefresh() {
 
 async function runScheduledRefresh() {
   if (!isBrowserOnline()) return;
+  if (_scheduledRefreshInFlight) return _scheduledRefreshInFlight;
+  _scheduledRefreshInFlight = runScheduledRefreshOnce().finally(() => { _scheduledRefreshInFlight = null; });
+  return _scheduledRefreshInFlight;
+}
+
+async function runScheduledRefreshOnce() {
   try {
     const needed = await shouldRunScheduledRefresh();
     if (!needed) return;
     console.info('[offlineSync] Scheduled refresh triggered');
-    await refreshAllData({
-      onInfo: (msg) => console.info('[offlineSync] scheduled:', msg),
-    });
+    await syncAllOfflineToServer();
+    const { getDatabaseFolder, hasDatabaseFolderPermission } = await import('./fileDatabase');
+    if (await getDatabaseFolder()) {
+      if (!await hasDatabaseFolderPermission()) return;
+      const { syncFileDatabase } = await import('./databaseSync');
+      await syncFileDatabase();
+      window.dispatchEvent(new Event('offline-database-updated'));
+    } else {
+      const { syncBrowserDatabase } = await import('./databaseSync');
+      await syncBrowserDatabase();
+    }
     await setMeta('last_scheduled_refresh_at', new Date().toISOString());
   } catch (e) {
     console.warn('[offlineSync] Scheduled refresh failed (non-fatal):', e);
@@ -329,12 +352,20 @@ export const stopBackgroundProductSync = stopScheduledRefresh;
 
 /**
  * Notify that a sale was completed (online or offline).
- * Refreshes today's sales cache in background (non-blocking).
+ * Refreshes affected local read caches in background (non-blocking).
  * Call this after finalize_sale_group or after saving an offline sale.
  */
 export function notifySaleCompleted() {
-  // Fire-and-forget: refresh today's sales cache in background
-  syncTodaySalesToCache().catch((e) => {
+  if (!isBrowserOnline()) return;
+  Promise.all([
+    syncProductsToCache({ force: true }),
+    syncTodaySalesToCache(),
+    refreshInventorySalesQuantities(),
+  ]).then(async ([products, todaySales]) => {
+    if (products?.error || todaySales?.error) return;
+    const { refreshSaleFilesFromCache } = await import('./fileDatabase');
+    await refreshSaleFilesFromCache();
+  }).catch((e) => {
     console.warn('[offlineSync] notifySaleCompleted background refresh failed:', e);
   });
 }
@@ -537,7 +568,14 @@ export async function syncOfflineSalesToServer({ onInfo } = {}) {
             onInfo(`This sale has already been synced (${String(r.code || '').slice(0, 20)}).`);
           }
         }
-        await removeOfflineSale(r.local_id);
+        const confirmed = await sbSelect('sales', {
+          select: 'id,offline_sale_id,sale_group_id',
+          filters: [{ column: 'offline_sale_id', op: 'eq', value: r.local_id }],
+          limit: 1,
+        });
+        if (String(confirmed?.[0]?.sale_group_id || '') !== String(groupDbId)) {
+          throw new Error('Sale could not be verified on the server.');
+        }
         successCount += 1;
       } catch (e) {
         const errMsg = String(e?.message || 'Unknown error');
@@ -567,10 +605,24 @@ export async function syncOfflineSalesToServer({ onInfo } = {}) {
           p_group_id: groupDbId,
           p_offline_group_id: groupId,
         });
+        const confirmed = await sbSelect('sales', {
+          select: 'offline_sale_id',
+          filters: [{ column: 'sale_group_id', op: 'eq', value: groupDbId }],
+          limit: Math.max(g.rows.length, 1000),
+        });
+        const savedIds = new Set((confirmed || []).map((row) => row.offline_sale_id));
+        if (!g.rows.every((row) => savedIds.has(row.local_id))) throw new Error('Sale group verification failed.');
+        for (const row of g.rows) await removeOfflineSale(row.local_id);
       } catch (finalizeErr) {
-        console.warn('[offlineSync] finalize_offline_sale_group non-fatal:', finalizeErr);
+        console.warn('[offlineSync] Sale group kept pending:', finalizeErr);
+        for (const row of g.rows) await markOfflineSaleFailed(row.local_id, finalizeErr?.message || 'Sale group verification failed.');
+        failCount += g.rows.length;
+        successCount -= g.rows.length;
       }
     } else {
+      for (const row of g.rows) await markOfflineSaleFailed(row.local_id, 'Sale group is incomplete; retrying the whole group.');
+      successCount -= g.rows.length - groupFailCount;
+      failCount += g.rows.length - groupFailCount;
       console.warn(
         `[offlineSync] Group ${groupId} had ${groupFailCount} failure(s), skipping finalize.`,
         groupErrors
@@ -697,11 +749,19 @@ export async function syncStockChecksToServer({ onInfo } = {}) {
         )
       );
 
-      successCount += checkedRows.length;
-      succeeded.push(...checkedRows);
+      for (const row of checkedRows) {
+        const [inventory, unresolved] = await Promise.all([
+          sbSelect('inventories', { select: 'check_status', filters: [{ column: 'code', op: 'eq', value: row.code }], limit: 1 }),
+          sbSelect('erro_stock', { select: 'id', filters: [{ column: 'code', op: 'eq', value: row.code }, { column: 'checked_at', op: 'is', value: 'null' }], limit: 1 }),
+        ]);
+        if (inventory?.[0]?.check_status === 'checked' && !unresolved?.length) {
+          successCount += 1;
+          succeeded.push(row);
+        } else failCount += 1;
+      }
     } catch (e) {
       console.error('[offlineSync] stock check sync (checked) failed:', e);
-      failCount += checkedRows.length;
+      failCount += checkedRows.length - succeeded.length;
     }
   }
 
@@ -712,6 +772,13 @@ export async function syncStockChecksToServer({ onInfo } = {}) {
       await batchUpdateInventoryStatus({ [r.code]: 'error' });
       // 2. Upsert erro_stock with code + memo
       await upsertErroStock({ code: r.code, memo: r.memo || '' });
+      const [inventory, unresolved] = await Promise.all([
+        sbSelect('inventories', { select: 'check_status', filters: [{ column: 'code', op: 'eq', value: r.code }], limit: 1 }),
+        sbSelect('erro_stock', { select: 'memo', filters: [{ column: 'code', op: 'eq', value: r.code }, { column: 'checked_at', op: 'is', value: 'null' }], limit: 1 }),
+      ]);
+      if (inventory?.[0]?.check_status !== 'error' || String(unresolved?.[0]?.memo || '') !== String(r.memo || '')) {
+        throw new Error('Stock check could not be verified on the server.');
+      }
       successCount += 1;
       succeeded.push(r);
     } catch (e) {
@@ -764,6 +831,12 @@ export async function syncOfflineAttendanceToServer({ onInfo } = {}) {
 
   for (const r of pending) {
     try {
+      const filters = [
+        { column: 'employee_name', op: 'eq', value: r.employee_name },
+        { column: 'attendance_time', op: 'eq', value: r.attendance_time },
+      ];
+      const existing = await sbSelect('attendance_logs', { select: 'id', filters, limit: 1 });
+      if (!existing?.length) {
       await sbInsert(
         'attendance_logs',
         [
@@ -777,6 +850,9 @@ export async function syncOfflineAttendanceToServer({ onInfo } = {}) {
         ],
         { returning: 'minimal' }
       );
+      }
+      const confirmed = await sbSelect('attendance_logs', { select: 'id', filters, limit: 1 });
+      if (!confirmed?.length) throw new Error('Attendance could not be verified on the server.');
       await removeOfflineAttendance(r.local_id);
       successCount += 1;
     } catch (e) {
@@ -810,6 +886,10 @@ export async function syncOfflineChecklistToServer({ onInfo } = {}) {
 
   let successCount = 0;
   let failCount = 0;
+  const stableJson = (value) => JSON.stringify(value, (_, current) =>
+    current && !Array.isArray(current) && typeof current === 'object'
+      ? Object.fromEntries(Object.entries(current).sort(([left], [right]) => left.localeCompare(right)))
+      : current);
 
   for (const r of pending) {
     try {
@@ -818,6 +898,17 @@ export async function syncOfflineChecklistToServer({ onInfo } = {}) {
           onConflict: 'check_date',
           returning: 'minimal',
         });
+        const confirmed = await sbSelect('checklist_daily', {
+          select: 'check_date,total_count,employees',
+          filters: [{ column: 'check_date', op: 'eq', value: r.payload.check_date }],
+          limit: 1,
+        });
+        if (!confirmed?.length || Number(confirmed[0].total_count) !== Number(r.payload.total_count)
+          || stableJson(confirmed[0].employees) !== stableJson(r.payload.employees)) {
+          throw new Error('Checklist could not be verified on the server.');
+        }
+      } else {
+        throw new Error('Unsupported offline checklist type.');
       }
       await removeOfflineChecklist(r.key);
       successCount += 1;
@@ -835,7 +926,15 @@ export async function syncOfflineChecklistToServer({ onInfo } = {}) {
 /**
  * Sync all offline queues (sales, stock checks, attendance, checklist).
  */
-export async function syncAllOfflineToServer({ onInfo } = {}) {
+let syncAllInFlight = null;
+
+export function syncAllOfflineToServer({ onInfo } = {}) {
+  if (syncAllInFlight) return syncAllInFlight;
+  syncAllInFlight = syncAllQueues({ onInfo }).finally(() => { syncAllInFlight = null; });
+  return syncAllInFlight;
+}
+
+async function syncAllQueues({ onInfo } = {}) {
   const results = {};
   try {
     results.sales = await syncOfflineSalesToServer({ onInfo });

@@ -7,7 +7,7 @@ import codePartsSeed from '../../../db/seed/seed-code-parts.json';
 import { useCartStore } from '../../../store/cartStore';
 import { useProductWithInventory } from '../productHooks';
 import { getSizeOptionsByCode, formatSizeDisplay } from '../../../utils/sizeMapper';
-import { getPhotoPublicUrl } from '../../../db/supabaseRest';
+import ProductPhoto from './ProductPhoto';
 import { hasFixedWhiteSaleColor } from '../mixColorRules';
 
 const SLIM_SIZE_TARGET = { M: 'S', L: 'M', XL: 'L', '2XL': 'XL', '3XL': '2XL', '4XL': '3XL', '5XL': '4XL' };
@@ -169,17 +169,15 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
   return (
     <div className="p-3 border rounded-md bg-white text-xs scan-result-container">
       <div className="scan-result-layout">
-        <img
+        <ProductPhoto
           className="scan-result-photo"
-          src={data.photoPath ? getPhotoPublicUrl(data.photoPath, data.photoUpdatedAt) : `${import.meta.env.BASE_URL}placeholder.webp`}
+          code={data.code}
+          photoPath={data.photoPath}
+          photoUpdatedAt={data.photoUpdatedAt}
           alt={`${data.nameKo || data.code} photo`}
           width="350"
           height="500"
           loading="lazy"
-          onError={(event) => {
-            const fallback = new URL(`${import.meta.env.BASE_URL}placeholder.webp`, window.location.href).href;
-            if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
-          }}
         />
       <div className="scan-result-details">
       <div>

@@ -4,7 +4,7 @@ import { sbDelete, sbInsert, sbSelect, sbUpdate, sbRpc, getPhotoPublicUrl, uploa
 import { requireAdminOrThrow } from '../../utils/admin';
 import codePartsSeed from '../../db/seed/seed-code-parts.json';
 import { getSizeOptionsByCode } from '../../utils/sizeMapper';
-import { buildOfflineInventoryList } from '../offline/offlineDB';
+import { buildOfflineInventoryList, getCachedProductByCode } from '../offline/offlineDB';
 import { processDetailPhoto, generateThumbnail, validatePhotoFile } from '../../utils/imageUtils';
 
 const SIZE_ORDER = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '7XL', '8XL', 'Free'];
@@ -264,7 +264,7 @@ export async function getProductByCode(code) {
 
   if (forceOffline) {
     try {
-      const cached = await db.table('product_cache').get(c);
+      const cached = await getCachedProductByCode(c);
       if (cached) {
         return normalizeProductRow({
           code: cached.code,
@@ -294,7 +294,7 @@ export async function getProductByCode(code) {
   } catch (e) {
     if (isNetworkFailure(e)) {
       try {
-        const cached = await db.table('product_cache').get(c);
+        const cached = await getCachedProductByCode(c);
         if (!cached) return null;
         // Convert minimal cached product to a normalized row.
         return normalizeProductRow({
@@ -331,7 +331,7 @@ export async function getInventoryByCode(code) {
 
   if (forceOffline) {
     try {
-      const cached = await db.table('product_cache').get(c);
+      const cached = await getCachedProductByCode(c);
       if (cached && cached.sizes_json) {
         try {
           const rowObj =
@@ -363,7 +363,7 @@ export async function getInventoryByCode(code) {
     if (isNetworkFailure(e)) {
       try {
         // 1. Try new product_cache.sizes_json (which stores the inventories row JSON)
-        const cached = await db.table('product_cache').get(c);
+        const cached = await getCachedProductByCode(c);
         if (cached && cached.sizes_json) {
           try {
             const rowObj =
@@ -417,6 +417,10 @@ export async function getProductWithInventory(code) {
  * - ProductListTable 용
  */
 export async function getProductInventoryList() {
+  // Skip network requests entirely when the browser reports no connection.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return buildOfflineInventoryList();
+  }
   try {
     const [productsRaw, inventoriesRaw, errorStocksRaw] = await Promise.all([
       sbSelect('products', {

@@ -85,36 +85,44 @@ async function request(path, { method = 'GET', query, body, headers } = {}) {
     baseHeaders['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(url, {
-    method,
-    headers: baseHeaders,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
 
-  if (!res.ok) {
-    let msg = `SUPABASE_HTTP_${res.status}`;
-    try {
-      const data = await res.json();
-      if (data?.message) msg = String(data.message);
-      else if (data?.error) msg = String(data.error);
-      else if (data) msg = JSON.stringify(data);
-    } catch {
-      try {
-        const text = await res.text();
-        if (text) msg = text;
-      } catch {
-        // ignore
-      }
-    }
-    throw new Error(msg);
-  }
-
-  const text = await res.text();
-  if (!text) return null;
   try {
-    return JSON.parse(text);
-  } catch {
-    return text;
+    const res = await fetch(url, {
+      method,
+      headers: baseHeaders,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let msg = `SUPABASE_HTTP_${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.message) msg = String(data.message);
+        else if (data?.error) msg = String(data.error);
+        else if (data) msg = JSON.stringify(data);
+      } catch {
+        try {
+          const text = await res.text();
+          if (text) msg = text;
+        } catch {
+          // ignore
+        }
+      }
+      throw new Error(msg);
+    }
+
+    const text = await res.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  } finally {
+    clearTimeout(timer);
   }
 }
 

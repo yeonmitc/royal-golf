@@ -21,7 +21,7 @@ import { useAdminStore } from '../../../store/adminStore';
 import { normalizeAppError } from '../../../utils/errorHandler';
 import { validateProductCode, isProductCodeExists } from '../productApi';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
-import { getPhotoPublicUrl } from '../../../db/supabaseRest';
+import ProductPhoto from './ProductPhoto';
 
 const SLIM_SIZE_TARGET = { M: 'S', L: 'M', XL: 'L', '2XL': 'XL', '3XL': '2XL', '4XL': '3XL', '5XL': '4XL' };
 
@@ -674,17 +674,13 @@ export default function ProductLookup({
                     transition: 'border 0.15s, background 0.15s',
                   }}
                 >
-                  <img
-                    src={prod.photoPath ? getPhotoPublicUrl(prod.photoPath, prod.photoUpdatedAt) : `${import.meta.env.BASE_URL}placeholder.webp`}
+                  <ProductPhoto
+                    code={prod.code}
+                    photoPath={prod.photoPath}
+                    photoUpdatedAt={prod.photoUpdatedAt}
                     alt="Product photo"
                     width="350"
                     height="500"
-                    onError={(e) => {
-                      const fallback = `${import.meta.env.BASE_URL}placeholder.webp`;
-                      if (e.currentTarget.src !== new URL(fallback, window.location.href).href) {
-                        e.currentTarget.src = fallback;
-                      }
-                    }}
                     style={{
                       width: '100%',
                       height: '100%',

@@ -23,6 +23,7 @@ import {
   ONLINE_ID,
 } from '../features/guides/guideSelectOptions';
 import { useProductInventoryList } from '../features/products/productHooks';
+import { getInventoryByCode } from '../features/products/productApi';
 import ProductScanResult from '../features/products/components/ProductScanResult';
 import { hasFixedWhiteSaleColor } from '../features/products/mixColorRules';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
@@ -292,11 +293,28 @@ export default function SellPage({ calculatorRoute = false }) {
       return;
     }
 
+    // Check the current SKU directly: the full inventory list can be stale or incomplete.
+    const currentStock = new Map();
+    if (isBrowserOnline()) {
+      try {
+        await Promise.all([...new Set(currentItems.map((item) => String(item.code || '').trim()))]
+          .map(async (code) => {
+            const rows = await getInventoryByCode(code);
+            currentStock.set(code, new Map(rows.map((row) => [
+              String(row.size || 'Free').trim() || 'Free', Number(row.stockQty ?? 0) || 0,
+            ])));
+          }));
+      } catch {
+        showToast('Could not verify current stock. Please try again.');
+        return;
+      }
+    }
+
     // Stock validation before checkout
     for (const item of currentItems) {
       const codeKey = String(item.code || '').trim();
       const sizeKey = String(item.size || 'Free').trim() || 'Free';
-      const available = stockMap.get(codeKey)?.get(sizeKey) ?? 0;
+      const available = (currentStock.get(codeKey) || stockMap.get(codeKey))?.get(sizeKey) ?? 0;
       if (item.qty > available) {
         showToast(
           `Stock changed for ${item.nameKo || item.code} (${sizeKey}). Maximum available quantity is ${available}.`

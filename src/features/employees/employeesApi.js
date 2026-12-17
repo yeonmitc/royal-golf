@@ -1,4 +1,5 @@
 import { sbSelect } from '../../db/supabaseRest';
+import { readFileDatabase } from '../offline/fileDatabase';
 
 const EMPLOYEE_CACHE_KEY = 'rg_employees_cache_v1';
 
@@ -21,6 +22,10 @@ function saveEmployeesToCache(employees) {
 }
 
 export async function fetchEmployees({ refresh = false } = {}) {
+  if (!navigator.onLine) {
+    const snapshot = await readFileDatabase().catch(() => null);
+    if (snapshot?.employees) return snapshot.employees;
+  }
   const cached = getCachedEmployees();
   if (!refresh && cached) return cached;
 
@@ -43,4 +48,3 @@ export async function fetchEmployees({ refresh = false } = {}) {
     throw e;
   }
 }
-

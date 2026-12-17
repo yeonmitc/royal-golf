@@ -9,7 +9,7 @@ import codePartsSeed from '../../../db/seed/seed-code-parts.json';
 import { useAdminStore } from '../../../store/adminStore';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
 import { useDeleteProductMutation } from '../productHooks';
-import { getPhotoPublicUrl } from '../../../db/supabaseRest';
+import ProductPhoto from './ProductPhoto';
 
 /**
  * 전체 상품 + 재고 리스트 테이블
@@ -185,19 +185,17 @@ export default function ProductListTable({
 
     const isOutOfStock = displayTotalStock <= 0;
 
-    const thumbUrl = p.photoPath
-      ? getPhotoPublicUrl(p.photoPath.replace(/[^/]+$/, 'thumb.webp'), p.photoUpdatedAt)
-      : null;
-    const fallbackUrl = `${import.meta.env.BASE_URL}placeholder.webp`;
-
     return {
       id: p.code,
       style: isOutOfStock ? { color: '#ef4444' } : undefined,
       code: (
         <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           {(!isOutOfStock || !stalePhotoCodes?.has(p.code)) && (
-            <img
-              src={thumbUrl || fallbackUrl}
+            <ProductPhoto
+              code={p.code}
+              photoPath={p.photoPath}
+              photoUpdatedAt={p.photoUpdatedAt}
+              thumbnail
               alt=""
               style={{
                 width: 50,
@@ -207,11 +205,6 @@ export default function ProductListTable({
                 flexShrink: 0,
               }}
               loading="lazy"
-              onError={(e) => {
-                if (e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
-                  e.currentTarget.src = fallbackUrl;
-                }
-              }}
             />
           )}
           {p.slimFix ? (

@@ -110,6 +110,10 @@ function buildDbInstance() {
     offline_checklist: '&key,sync_status,check_date,created_at',
   });
 
+  dexieDb.version(10).stores({
+    offline_file_handles: '&key',
+  });
+
   // Lifecycle events (CRITICAL: never leave a DB open with a pending upgrade)
   dexieDb.on('blocked', () => {
     console.error('[Dexie] Database update is blocked. Please close other tabs and refresh.');

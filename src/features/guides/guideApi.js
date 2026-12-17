@@ -1,4 +1,6 @@
 import { sbSelect, sbInsert, sbRpc } from '../../db/supabaseRest';
+import { getMeta, setMeta, isBrowserOnline } from '../offline/offlineDB';
+import { readFileDatabase } from '../offline/fileDatabase';
 
 const GUIDE_CACHE_KEY = 'rg_guides_cache';
 
@@ -7,14 +9,24 @@ const GUIDE_CACHE_KEY = 'rg_guides_cache';
  * Reads from localStorage until an administrator explicitly refreshes the list.
  */
 export async function getGuides({ refresh = false } = {}) {
-  let cached = null;
+  if (!isBrowserOnline()) {
+    try {
+      const snapshot = await readFileDatabase();
+      if (Array.isArray(snapshot?.guides)) return snapshot.guides;
+    } catch { /* fall back to IndexedDB */ }
+  }
+  let cached = await getMeta(GUIDE_CACHE_KEY);
+  if (!Array.isArray(cached)) cached = null;
   try {
-    const raw = localStorage.getItem(GUIDE_CACHE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed)) cached = parsed;
+    if (!cached) {
+      const raw = localStorage.getItem(GUIDE_CACHE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed)) cached = parsed;
+    }
   } catch {
     // Ignore unavailable or invalid cache and fetch the source list.
   }
+  if (!isBrowserOnline()) return cached || [];
   if (!refresh && cached) return cached;
 
   try {
@@ -23,11 +35,7 @@ export async function getGuides({ refresh = false } = {}) {
       filters: [{ column: 'is_active', op: 'eq', value: true }],
       order: { column: 'name', ascending: true },
     });
-    try {
-      localStorage.setItem(GUIDE_CACHE_KEY, JSON.stringify(guides));
-    } catch {
-      // localStorage full or unavailable — non-fatal
-    }
+    await setMeta(GUIDE_CACHE_KEY, guides);
     return guides;
   } catch (err) {
     if (!refresh && cached) return cached;

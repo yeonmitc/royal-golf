@@ -1,5 +1,17 @@
 // src/features/offline/offlineDB.js
 import db from '../../db/dexieClient';
+import { getSizeOptionsByCode } from '../../utils/sizeMapper';
+
+const STOCK_COLUMNS = { S: 's', M: 'm', L: 'l', XL: 'xl', '2XL': '2xl', '3XL': '3xl', '4XL': '4xl', '5XL': '5xl', '6XL': '6xl', '7XL': '7xl', '8XL': '8xl', Free: 'free' };
+
+async function mirrorPendingFiles() {
+  try {
+    const { mirrorPendingTables } = await import('./fileDatabase');
+    await mirrorPendingTables();
+  } catch (error) {
+    console.warn('[offlineDB] Pending JSON files could not be updated:', error);
+  }
+}
 
 /**
  * Lightweight offline data helpers for:
@@ -30,7 +42,7 @@ export async function setMeta(key, value) {
   try {
     await db
       .table('app_meta')
-      .put({ key: k, value: value === undefined ? null : value }, k);
+      .put({ key: k, value: value === undefined ? null : value });
   } catch (e) {
     console.warn('[offlineDB] setMeta failed:', e);
   }
@@ -42,6 +54,15 @@ export async function setMeta(key, value) {
 
 export async function getAllCachedProducts() {
   try {
+    if (!isBrowserOnline()) {
+      try {
+        const { readFileDatabase } = await import('./fileDatabase');
+        const snapshot = await readFileDatabase();
+        if (snapshot?.products) return snapshot.products;
+      } catch (error) {
+        console.warn('[offlineDB] File database unavailable; using IndexedDB:', error);
+      }
+    }
     return await db.table('product_cache').toArray();
   } catch (e) {
     console.warn('[offlineDB] getAllCachedProducts failed:', e);
@@ -58,7 +79,7 @@ export async function getAllCachedProducts() {
 export async function getOfflineAvailableInventoryMap() {
   try {
     const [products, unsold] = await Promise.all([
-      db.table('product_cache').toArray(),
+      getAllCachedProducts(),
       db
         .table('offline_sales')
         .where('sync_status')
@@ -87,10 +108,8 @@ export async function getOfflineAvailableInventoryMap() {
       if (!sizesObj || typeof sizesObj !== 'object') continue;
 
       const sizeMap = new Map();
-      for (const [sizeLabel, rawQty] of Object.entries(sizesObj)) {
-        if (sizeLabel === 'updatedAt' || sizeLabel === 'updated_at') continue;
-        const cached = Number(rawQty) || 0;
-        const sizeKey = String(sizeLabel || 'Free').trim() || 'Free';
+      for (const { key: sizeKey } of getSizeOptionsByCode(code)) {
+        const cached = Number(sizesObj[STOCK_COLUMNS[sizeKey]] ?? 0) || 0;
         const dedKey = `${code}||${sizeKey}`;
         const deducted = deduction.get(dedKey) || 0;
         sizeMap.set(sizeKey, Math.max(0, cached - deducted));
@@ -123,6 +142,9 @@ export async function buildOfflineInventoryList() {
       return {
         code,
         name: p.name || '',
+        categoryCode: code[0] || '',
+        genderCode: code[1] || '',
+        typeCode: code.split('-')[1] || '',
         totalStock: sizes.reduce((sum, s) => sum + (Number(s.stockQty) || 0), 0),
         sizes,
         salePrice: p.sale_price || 0,
@@ -130,8 +152,9 @@ export async function buildOfflineInventoryList() {
         mixColors: Array.isArray(p.mix_colors) ? p.mix_colors : [],
         photoPath: p.photo_path ?? null,
         photoUpdatedAt: p.photo_updated_at ?? null,
-        check_status: 'unchecked',
-        check_updated_at: null,
+        check_status: p.check_status || 'unchecked',
+        check_updated_at: p.check_updated_at || null,
+        error_memo: p.error_memo || '',
         _source: 'offline_cache',
       };
     });
@@ -139,6 +162,10 @@ export async function buildOfflineInventoryList() {
 
 export async function getCachedProductByCode(code) {
   try {
+    if (!isBrowserOnline()) {
+      const products = await getAllCachedProducts();
+      return products.find((row) => row.code === String(code || '').trim()) || null;
+    }
     return await db.table('product_cache').get(String(code || '').trim());
   } catch {
     return null;
@@ -146,7 +173,7 @@ export async function getCachedProductByCode(code) {
 }
 
 /**
- * Replace the entire product cache with fresh rows from server.
+ * Reconcile the product cache with the server snapshot.
  * Rows: [{code, name, sale_price, free_gift, brand, color, sizes_json, updated_at}]
  */
 export async function replaceCachedProducts(rows, updatedAtIso) {
@@ -162,14 +189,28 @@ export async function replaceCachedProducts(rows, updatedAtIso) {
       color: r.color ?? null,
       photo_path: r.photo_path ?? null,
       photo_updated_at: r.photo_updated_at ?? null,
+      check_status: r.check_status ?? 'unchecked',
+      check_updated_at: r.check_updated_at ?? null,
+      error_memo: r.error_memo ?? '',
       sizes_json: r.sizes_json ?? null,
       updated_at: stamp,
     }));
 
   try {
     await db.transaction('rw', db.table('product_cache'), async () => {
-      await db.table('product_cache').clear();
-      if (clean.length) await db.table('product_cache').bulkPut(clean);
+      const table = db.table('product_cache');
+      const existing = await table.toArray();
+      const byCode = new Map(existing.map((row) => [row.code, row]));
+      const incomingCodes = new Set(clean.map((row) => row.code));
+      const changed = clean.filter((row) => {
+        const previous = byCode.get(row.code);
+        if (!previous) return true;
+        return Object.keys(row).some((key) => key !== 'updated_at' &&
+          JSON.stringify(previous[key] ?? null) !== JSON.stringify(row[key] ?? null));
+      });
+      const removed = existing.filter((row) => !incomingCodes.has(row.code)).map((row) => row.code);
+      if (changed.length) await table.bulkPut(changed);
+      if (removed.length) await table.bulkDelete(removed);
     });
     await setMeta('products_last_synced_at', stamp);
     return { count: clean.length, syncedAt: stamp };
@@ -206,6 +247,7 @@ export async function addOfflineSales(rows) {
   }));
   try {
     await db.table('offline_sales').bulkAdd(toInsert);
+    await mirrorPendingFiles();
     return toInsert;
   } catch (e) {
     console.error('[offlineDB] addOfflineSales failed:', e);
@@ -248,6 +290,7 @@ export async function markOfflineSaleFailed(localId, errorMessage) {
         sync_status: 'FAILED',
         sync_error: String(errorMessage || 'Unknown error').slice(0, 500),
       });
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] markOfflineSaleFailed failed:', e);
   }
@@ -256,6 +299,7 @@ export async function markOfflineSaleFailed(localId, errorMessage) {
 export async function removeOfflineSale(localId) {
   try {
     await db.table('offline_sales').delete(String(localId || ''));
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] removeOfflineSale failed:', e);
   }
@@ -321,6 +365,11 @@ export async function replaceTodaySalesCache(sales, dateKey) {
  */
 export async function getTodaySalesCache(dateKey) {
   try {
+    if (!isBrowserOnline()) {
+      const { readFileDatabase } = await import('./fileDatabase');
+      const snapshot = await readFileDatabase();
+      if (snapshot?.todayDate === dateKey) return snapshot.todaySales || [];
+    }
     const cachedDate = await getMeta('today_sales_date', null);
     if (cachedDate !== dateKey) return [];
     return await db.table('today_sales').where('sale_date').equals(dateKey).toArray();
@@ -382,6 +431,7 @@ export async function saveOfflineStockChecks(checkDate, changes, memos = {}) {
   if (rows.length === 0) return 0;
   try {
     await db.table('stock_checks').bulkPut(rows);
+    await mirrorPendingFiles();
     return rows.length;
   } catch (e) {
     console.error('[offlineDB] saveOfflineStockChecks failed:', e);
@@ -449,6 +499,7 @@ export async function getUnsyncedStockChecks() {
 export async function removeStockCheck(checkDate, code) {
   try {
     await db.table('stock_checks').delete([checkDate, code]);
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] removeStockCheck failed:', e);
   }
@@ -462,6 +513,7 @@ export async function removeStockChecks(records) {
   try {
     const keys = records.map((r) => [r.check_date, r.code]);
     await db.table('stock_checks').bulkDelete(keys);
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] removeStockChecks failed:', e);
   }
@@ -487,6 +539,7 @@ export async function addOfflineAttendance(record) {
   };
   try {
     await db.table('offline_attendance').put(row);
+    await mirrorPendingFiles();
     return row;
   } catch (e) {
     console.error('[offlineDB] addOfflineAttendance failed:', e);
@@ -522,6 +575,7 @@ export async function countUnsyncedOfflineAttendance() {
 export async function removeOfflineAttendance(localId) {
   try {
     await db.table('offline_attendance').delete(String(localId || ''));
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] removeOfflineAttendance failed:', e);
   }
@@ -533,6 +587,7 @@ export async function markOfflineAttendanceFailed(localId, errorMessage) {
       sync_status: 'FAILED',
       sync_error: String(errorMessage || 'Unknown error').slice(0, 500),
     });
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] markOfflineAttendanceFailed failed:', e);
   }
@@ -581,6 +636,7 @@ export async function saveOfflineChecklistDaily({ checkDate, payload }) {
   };
   try {
     await db.table('offline_checklist').put(row);
+    await mirrorPendingFiles();
     return row;
   } catch (e) {
     console.error('[offlineDB] saveOfflineChecklistDaily failed:', e);
@@ -616,6 +672,7 @@ export async function countUnsyncedOfflineChecklist() {
 export async function removeOfflineChecklist(key) {
   try {
     await db.table('offline_checklist').delete(String(key || ''));
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] removeOfflineChecklist failed:', e);
   }
@@ -627,6 +684,7 @@ export async function markOfflineChecklistFailed(key, errorMessage) {
       sync_status: 'FAILED',
       sync_error: String(errorMessage || 'Unknown error').slice(0, 500),
     });
+    await mirrorPendingFiles();
   } catch (e) {
     console.warn('[offlineDB] markOfflineChecklistFailed failed:', e);
   }

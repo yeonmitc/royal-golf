@@ -4,6 +4,7 @@ import {
   getOfflineAttendanceInRange,
   isBrowserOnline,
 } from '../offline/offlineDB';
+import { readFileDatabase } from '../offline/fileDatabase';
 
 // Helper: Convert a Date object to an ISO string representing the local time as UTC.
 // Example: If local time is 14:00 (UTC+8), this returns "...T14:00:00.000Z"
@@ -16,6 +17,7 @@ function getLocalAsUtcISOString(date) {
 // Detect failures caused by lack of connectivity (vs. real server errors).
 function isNetworkError(err) {
   if (!isBrowserOnline()) return true;
+  if (err?.name === 'AbortError') return true;
   const msg = String(err?.message || err || '').toLowerCase();
   return (
     msg.includes('failed to fetch') ||
@@ -23,6 +25,7 @@ function isNetworkError(err) {
     msg.includes('network request failed') ||
     msg.includes('load failed') ||
     msg.includes('timeout') ||
+    msg.includes('aborted') ||
     msg.includes('econnrefused')
   );
 }
@@ -66,7 +69,12 @@ export async function checkDailyAttendance(employeeName) {
     /* ignore */
   }
 
-  const merged = [...serverLogs, ...offlineLogs];
+  const snapshot = !isBrowserOnline() ? await readFileDatabase().catch(() => null) : null;
+  const fileLogs = (snapshot?.attendance || []).filter((row) =>
+    String(row.employee_name || '').trim() === String(employeeName).trim() &&
+    row.attendance_time >= startIso && row.attendance_time <= endIso
+  );
+  const merged = [...serverLogs, ...fileLogs, ...offlineLogs];
   if (merged.length === 0) return null;
   merged.sort((a, b) => new Date(b.attendance_time).getTime() - new Date(a.attendance_time).getTime());
   return merged[0];
@@ -160,6 +168,11 @@ export async function fetchTodayAttendance() {
   } catch {
     /* ignore */
   }
+  if (!isBrowserOnline()) {
+    const snapshot = await readFileDatabase().catch(() => null);
+    const fileLogs = (snapshot?.attendance || []).filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
+    return [...fileLogs, ...offlineLogs];
+  }
   return [...serverLogs, ...offlineLogs];
 }
 
@@ -197,6 +210,13 @@ export async function fetchMonthlyAttendance(year, month) {
     offlineLogs = await getOfflineAttendanceInRange(startIso, endIso);
   } catch {
     /* ignore */
+  }
+
+  if (!isBrowserOnline() || serverLogs.length === 0) {
+    const snapshot = await readFileDatabase().catch(() => null);
+    const fileLogs = (snapshot?.attendance || []).filter((row) => row.attendance_time >= startIso && row.attendance_time <= endIso);
+    const byId = new Map([...fileLogs, ...serverLogs, ...offlineLogs].map((row) => [row.local_id || row.id, row]));
+    return [...byId.values()];
   }
 
   return [...serverLogs, ...offlineLogs];

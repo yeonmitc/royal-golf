@@ -234,7 +234,7 @@ export default function SalesTable({
       const commission = Number(row.commission || 0);
       const isMrMoon = Boolean(row.isMrMoon) || (row.guideId != null && mrMoonGuideIds.has(String(row.guideId)));
       const isPeter = Boolean(row.isPeter) || (row.guideId != null && peterGuideIds.has(String(row.guideId)));
-      const isElla = row.guideId != null && ellaGuideIds.has(String(row.guideId));
+      const isElla = Boolean(row.isElla) || (row.guideId != null && ellaGuideIds.has(String(row.guideId)));
       const commissionForTotal = isRefunded || isMrMoon || isElla || isPeter ? 0 : commission;
       const lineTotalForTotal = finalUnit * qtyForTotal;
 
@@ -297,9 +297,9 @@ export default function SalesTable({
     const isExchanged = Boolean(row?.isExchanged);
     const giftChecked = !isExchanged && (Boolean(row.freeGift) || finalUnit === 0);
     const isMrMoon = Boolean(row.isMrMoon) || (row.guideId != null && mrMoonGuideIds.has(String(row.guideId)));
-    const isElla = row.guideId != null && ellaGuideIds.has(String(row.guideId));
+    const isElla = Boolean(row.isElla) || (row.guideId != null && ellaGuideIds.has(String(row.guideId)));
     const isPeter = Boolean(row.isPeter) || (row.guideId != null && peterGuideIds.has(String(row.guideId)));
-    const guideName = row.guideId != null ? guideNameById.get(String(row.guideId)) : '';
+    const guideName = (row.guideId != null ? guideNameById.get(String(row.guideId)) : '') || row.guideName || '';
     const localGuideName = String(row?.localGuideName || '').trim();
     const localGuideLabel = formatLocalGuideLabel(localGuideName);
     const isKakao = Boolean(row.isKakaoFriend) || localGuideName === KAKAO_FRIEND_ID;
@@ -338,23 +338,11 @@ export default function SalesTable({
       soldAtTime: row._offlinePending ? (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           {soldAtTime}
-          <span
-            style={{
-              fontSize: 10,
-              padding: '1px 5px',
-              borderRadius: 3,
-              backgroundColor: 'rgba(251, 191, 36, 0.15)',
-              color: '#fbbf24',
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 3, backgroundColor: 'rgba(251, 191, 36, 0.15)', color: '#fbbf24', fontWeight: 600, whiteSpace: 'nowrap' }}>
             Waiting to sync
           </span>
         </span>
-      ) : (
-        soldAtTime
-      ),
+      ) : soldAtTime,
       code: productThumbnails ? (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <button
@@ -457,7 +445,7 @@ export default function SalesTable({
           : giftChecked
             ? 'gift'
             : isElla
-              ? '-'
+              ? 'Ella'
               : isPeter ? 'Peter (20% Cash Discount)' : isMrMoon ? 'Mr.moon(10% cash discount)' : localGuideLabel || guideName || '-',
       unitPricePhp: (
         <div

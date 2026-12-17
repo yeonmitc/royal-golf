@@ -1,0 +1,350 @@
+module University {
+module Pets {
+
+    // ========================================================================
+    // Constants
+    // ========================================================================
+    const string VERSION = "3.0";
+    const string HOST = "127.0.0.1";
+    const long   PORT = 49961;
+    const string CONNECTION_PATTERN = "{host}:{port}";
+    const string ANSWER_USER = "com.jetbrains.edu";
+    const string ANSWER_PASSWORD = "44/7";
+
+    // ========================================================================
+    // Exceptions
+    // ========================================================================
+
+    exception InvalidPasswordFormatException {
+        string element;
+        long min;
+        long max;
+    };
+
+    exception InvalidEmailException {
+        string element;
+        string pattern;
+    };
+
+    exception OwnerNotFoundException {
+        long id;
+    };
+
+    exception PetNotFoundException {
+        long id;
+    };
+
+    exception VisitNotFoundException {
+        long id;
+    };
+
+    exception PetAlreadyExistsException {
+        long id;
+        string email;
+    };
+
+    exception InvalidNumberParamException {
+        string element;
+        long min;
+        long max;
+    };
+
+    exception InvalidTextParamException {
+        string element;
+        long min;
+        long max;
+    };
+
+    exception InvalidUsernameException {
+        string element;
+        string pattern;
+    };
+
+    // ========================================================================
+    // Enums
+    // ========================================================================
+
+    enum PetType { DOG, CAT, BIRD, REPTILE, OTHER };
+
+    // ========================================================================
+    // Structures - Core Entities
+    // ========================================================================
+
+    struct Address {
+        string city;
+        string street;
+        long house;
+        short flat;
+    };
+
+    struct TimeSlot {
+        string startTime;
+        string endTime;
+    };
+
+    struct DaySchedule {
+        string day;
+        sequence<TimeSlot> slots;
+    };
+
+    struct Schedule {
+        sequence<DaySchedule> weekdays;
+    };
+
+    struct OwnerData {
+        long id;
+        string firstName;
+        string lastName;
+        string email;
+        string phone;
+        Address address;
+        boolean isActive;
+        string registrationDate;
+        unsigned long bonusPoints;
+    };
+
+    struct OwnerRegistration {
+        string firstName;
+        string lastName;
+        string email;
+        string phone;
+        Address address;
+    };
+
+    struct OwnerUpdate {
+        string firstName;
+        string lastName;
+        string phone;
+        Address address;
+        boolean active;
+        unsigned long bonusPoints;
+    };
+
+    struct PetData {
+        long id;
+        string name;
+        PetType type;
+        string birthDate;
+        string color;
+        unsigned long weight;
+        long ownerId;
+    };
+
+    struct PetRegistration {
+        string name;
+        PetType type;
+        string birthDate;
+        string color;
+        unsigned long weight;
+        long ownerId;
+    };
+
+    struct PetUpdate {
+        string name;
+        string birthDate;
+        string color;
+        unsigned long weight;
+    };
+
+    struct VetData {
+        long id;
+        string firstName;
+        string lastName;
+        string email;
+        string speciality;
+        Schedule schedule;
+        float rating;
+    };
+
+    struct VetRegistration {
+        string firstName;
+        string lastName;
+        string email;
+        string speciality;
+        Schedule schedule;
+    };
+
+    struct VetUpdate {
+        string firstName;
+        string lastName;
+        string speciality;
+        Schedule schedule;
+    };
+
+    struct VisitData {
+        long id;
+        long petId;
+        long vetId;
+        string date;
+        string timeSlot;
+        string description;
+        float cost;
+        float discount;
+        string paymentMethod;
+        unsigned short rating;
+        string review;
+    };
+
+    struct VisitRegistration {
+        long petId;
+        long vetId;
+        string date;
+        string timeSlot;
+        string description;
+        float cost;
+        string paymentMethod;
+    };
+
+    struct VisitUpdate {
+        string description;
+        float cost;
+        float discount;
+        string paymentMethod;
+    };
+
+    struct PetDataEx {
+        PetData data;
+        OwnerData owner;
+    };
+
+    struct PetUpdateEx {
+        long petId;
+        VetData vet;
+        VisitUpdate visitUpdate;
+    };
+
+    struct DoubleHolder {
+        double n;
+    };
+
+    struct DateHolder {
+        string s;
+    };
+
+    struct Answer {
+        string user;
+        string password;
+    };
+
+    // ========================================================================
+    // Interfaces
+    // ========================================================================
+
+    interface OwnerManager {
+
+        // Query methods (13 methods)
+        OwnerData findById(long id)
+            raises (OwnerNotFoundException);
+
+        sequence<OwnerData> findByLastName(string lastName);
+
+        sequence<OwnerData> findByEmail(string email);
+
+        DoubleHolder getPhoneType(string phone)
+            raises (InvalidNumberParamException);
+
+        Answer connectionParams();
+
+        DateHolder registrationDateForAnswer(long id)
+            raises (OwnerNotFoundException);
+
+        DateHolder lastVisitForAnswer(long id)
+            raises (OwnerNotFoundException, VisitNotFoundException);
+
+        sequence<OwnerData> findAll();
+
+        sequence<OwnerData> findAllActive();
+
+        boolean emailExists(string email);
+
+        unsigned long count();
+
+        DateHolder earliestRegistration();
+
+        DateHolder latestRegistration();
+
+        // Command methods (7 methods)
+        long register(OwnerRegistration owner)
+            raises (InvalidEmailException, InvalidNumberParamException, InvalidTextParamException);
+
+        boolean update(OwnerUpdate owner)
+            raises (OwnerNotFoundException, InvalidNumberParamException, InvalidTextParamException);
+
+        boolean activate(long id)
+            raises (OwnerNotFoundException);
+
+        boolean deactivate(long id)
+            raises (OwnerNotFoundException);
+
+        OwnerData delete(long id)
+            raises (OwnerNotFoundException);
+
+        void printAll();
+
+        void registerAll(sequence<OwnerRegistration> owners);
+    };
+
+    interface VetManager {
+
+        // Query methods (7 methods)
+        VetData findById(long id)
+            raises (PetNotFoundException);
+
+        sequence<VetData> findBySpeciality(string speciality);
+
+        sequence<VetData> findByLastName(string lastName);
+
+        VetData findByEmail(string email)
+            raises (PetNotFoundException);
+
+        sequence<VetData> findAll();
+
+        unsigned long count();
+
+        Schedule getSchedule(long id)
+            raises (PetNotFoundException);
+
+        // Command methods (5 methods)
+        long register(VetRegistration vet)
+            raises (InvalidEmailException, InvalidNumberParamException, InvalidTextParamException, InvalidPasswordFormatException);
+
+        VetData update(VetUpdate vet, long id)
+            raises (PetNotFoundException, InvalidNumberParamException, InvalidTextParamException);
+
+        VetData addReviews(unsigned short rating, float consultCost, long vetId)
+            raises (PetNotFoundException, InvalidNumberParamException);
+
+        VetData updateSchedule(Schedule schedule, long id)
+            raises (PetNotFoundException, InvalidNumberParamException, InvalidPasswordFormatException);
+
+        VetData delete(long id)
+            raises (PetNotFoundException);
+    };
+
+    interface PetManager {
+
+        // Query methods (4 methods)
+        PetData findPetEx(long ownerId, long petId)
+            raises (OwnerNotFoundException, PetNotFoundException);
+
+        sequence<PetData> getAllPetsOfOwner(long ownerId)
+            raises (OwnerNotFoundException);
+
+        sequence<PetData> getByTagId(string tagId);
+
+        PetDataEx internalhack(long id)
+            raises (PetNotFoundException);
+
+        // Command methods (3 methods)
+        PetData register(PetRegistration pet)
+            raises (OwnerNotFoundException, PetNotFoundException, InvalidNumberParamException, InvalidTextParamException, PetAlreadyExistsException);
+
+        PetData update(PetUpdateEx pet)
+            raises (PetNotFoundException, InvalidNumberParamException, InvalidTextParamException);
+
+        PetData delete(long id)
+            raises (PetNotFoundException);
+    };
+
+}; // module Pets
+}; // module University

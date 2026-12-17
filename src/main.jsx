@@ -61,14 +61,14 @@ if ('serviceWorker' in navigator) {
           return Promise.all(regs.map((r) => r.unregister()));
         })
         .catch(() => {});
-      // Also clear all caches in dev
+      // Clear stale app-shell caches in dev, but keep explicitly saved product photos.
       if ('caches' in window) {
         caches
           .keys()
           .then((keys) => {
             if (keys.length === 0) return;
-            console.info(`[SW] dev mode: clearing ${keys.length} cache(s)`);
-            return Promise.all(keys.map((k) => caches.delete(k)));
+            const staleShells = keys.filter((key) => key.startsWith('royal-shop-shell-'));
+            return Promise.all(staleShells.map((key) => caches.delete(key)));
           })
           .catch(() => {});
       }

@@ -9,8 +9,15 @@ import {
   PETER_CASH_DISCOUNT_ID,
   PETER_DISCOUNT_GUIDE_ID,
 } from '../guides/guideSelectOptions';
-import { addOfflineSales, getAllCachedProducts, isBrowserOnline } from '../offline/offlineDB';
+import { addOfflineSales, getAllCachedProducts, getCachedProductByCode, isBrowserOnline } from '../offline/offlineDB';
 import { recognizedRevenue } from './judyRevenue';
+import { getGuides } from '../guides/guideApi';
+
+function isNetworkFailure(error) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const message = String(error?.message || '').toLowerCase();
+  return error?.name === 'TypeError' || ['network', 'fetch', 'timeout', 'aborted', 'offline', 'socket', 'connection', 'load failed'].some((part) => message.includes(part));
+}
 
 const SIZE_ORDER = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '7XL', '8XL', 'Free'];
 const SIZE_TO_COLUMN = {
@@ -557,6 +564,11 @@ async function fallbackSaveOfflineCart(params) {
   } else if (localGuideName) {
     guideNameSnapshot = String(localGuideName || '').trim();
     guideRateSnapshot = 0;
+  } else if (guideId) {
+    try {
+      const guides = await getGuides();
+      guideNameSnapshot = String(guides.find((guide) => String(guide.id) === String(guideId))?.name || '').trim();
+    } catch { /* Keep the guide ID for later server resolution. */ }
   }
 
   const offlineRows = saleRows.map((row) => {
@@ -684,6 +696,21 @@ export async function checkoutCartWithOfflineFallback(payload) {
   const soldAt = nowLocalIsoLikeUtc();
   const saleGroupId = crypto.randomUUID();
   const browserOnline = isBrowserOnline();
+  const saveFromCachedProducts = async () => {
+    const cachedProducts = await Promise.all(productCodes.map((code) =>
+      getCachedProductByCode(String(code || '').trim())
+    ));
+    const productMap = new Map();
+    for (const [index, code] of productCodes.entries()) {
+      const c = String(code || '').trim();
+      const r = cachedProducts[index];
+      if (r) productMap.set(c, { code: c, name: String(r.name || c).trim(), salePrice: Number(r.sale_price ?? 0) || 0, freeGift: Boolean(r.free_gift ?? false) });
+    }
+    const missing = productCodes.filter((code) => !productMap.has(String(code || '').trim()));
+    if (missing.length) throw new Error(`Missing product cache for: ${missing.slice(0, 5).join(', ')}`);
+    const { rows: saleRows, totalAmount, totalQty } = buildRows(productMap);
+    return fallbackSaveOfflineCart({ saleGroupId, soldAt, guideId, localGuideName, isMrMoon, isPeter, isKakaoFriend, isNowtravel, saleRows, totalAmount, totalQty });
+  };
 
   // =============================================================
   // STEP 2: Shared price / snapshot computation (identical for
@@ -762,21 +789,13 @@ export async function checkoutCartWithOfflineFallback(payload) {
   if (!browserOnline) {
     console.log('[offline-sale] step3 offline path entered; browserOnline=false');
 
-    console.log('[offline-sale] before getAllCachedProducts');
-    const allCached =
-      (await Promise.race([
-        getAllCachedProducts(),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('getAllCachedProducts timed out')), 5000)
-        ),
-      ])) || [];
-    console.log('[offline-sale] after getAllCachedProducts count=', allCached.length);
-
-    const cacheByCode = new Map(allCached.map((r) => [String(r.code || '').trim(), r]));
+    const cachedProducts = await Promise.all(productCodes.map((code) =>
+      getCachedProductByCode(String(code || '').trim())
+    ));
     const productMap = new Map();
-    for (const code of productCodes) {
+    for (const [index, code] of productCodes.entries()) {
       const c = String(code || '').trim();
-      const r = cacheByCode.get(c);
+      const r = cachedProducts[index];
       if (r) {
         productMap.set(c, {
           code: c,
@@ -831,6 +850,9 @@ export async function checkoutCartWithOfflineFallback(payload) {
         filters: [{ column: 'id', op: 'eq', value: guideId }],
         limit: 1,
       });
+    } catch (error) {
+      if (isNetworkFailure(error)) return saveFromCachedProducts();
+      throw error;
     } finally {
       console.timeEnd('[checkout] guide_verify');
     }

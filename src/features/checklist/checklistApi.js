@@ -6,6 +6,7 @@ import {
   removeOfflineChecklist,
   saveOfflineChecklistDaily,
 } from '../offline/offlineDB';
+import { readFileDatabase } from '../offline/fileDatabase';
 
 function isMissingChecklistDailyTable(err) {
   const msg = String(err?.message || err || '');
@@ -26,6 +27,7 @@ function isMissingChecklistDailyTable(err) {
 // Detect failures caused by lack of connectivity (vs. real server errors).
 function isNetworkError(err) {
   if (!isBrowserOnline()) return true;
+  if (err?.name === 'AbortError') return true;
   const msg = String(err?.message || err || '').toLowerCase();
   return (
     msg.includes('failed to fetch') ||
@@ -33,6 +35,7 @@ function isNetworkError(err) {
     msg.includes('network request failed') ||
     msg.includes('load failed') ||
     msg.includes('timeout') ||
+    msg.includes('aborted') ||
     msg.includes('econnrefused')
   );
 }
@@ -77,7 +80,12 @@ export async function fetchChecklistDaily(checkDate) {
     }
   };
 
-  if (!isBrowserOnline()) return fetchOfflineRow();
+  if (!isBrowserOnline()) {
+    const pending = await fetchOfflineRow();
+    if (pending) return pending;
+    const snapshot = await readFileDatabase().catch(() => null);
+    return snapshot?.checklist?.find((row) => row.check_date === checkDate) || null;
+  }
 
   try {
     const rows = await sbSelect('checklist_daily', {
@@ -130,6 +138,10 @@ export async function fetchChecklistDailyMonth(year, month) {
   const byDate = new Map();
   for (const r of serverRows) byDate.set(r.check_date, r);
   for (const r of offlineRows) byDate.set(r.check_date, r);
+  const snapshot = await readFileDatabase().catch(() => null);
+  for (const r of snapshot?.checklist || []) {
+    if (r.check_date >= start && r.check_date <= end && !byDate.has(r.check_date)) byDate.set(r.check_date, r);
+  }
   return Array.from(byDate.values());
 }
 

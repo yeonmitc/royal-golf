@@ -12,6 +12,7 @@ import {
   syncTodaySalesToCache,
   refreshAllData,
   syncStockChecksToServer,
+  syncAllOfflineToServer,
 } from './offlineSync';
 import {
   isBrowserOnline,
@@ -19,9 +20,10 @@ import {
   countUnsyncedOfflineAttendance,
   countUnsyncedOfflineChecklist,
 } from './offlineDB';
-import { saveProductPhotos } from './photoCache';
 import { recheckStalePhotoCodes } from '../products/stalePhotoCodes';
 import { useAdminStore } from '../../store/adminStore';
+import { sbSelect } from '../../db/supabaseRest';
+import queryClient from '../../providers/queryClient';
 
 const STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const STALE_WARN_MS = 12 * 60 * 60 * 1000; // 12 hours (offline warning threshold)
@@ -44,7 +46,7 @@ function formatAgoShort(isoDate) {
 export default function OfflineStatusBar() {
   const { showToast, showToastTyped } = useToast();
   const isAdmin = useAdminStore((s) => s.isAuthorized());
-  const [online, setOnline] = useState(() => isBrowserOnline());
+  const [online, setOnline] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [pendingChecks, setPendingChecks] = useState(0);
   const [pendingAttendance, setPendingAttendance] = useState(0);
@@ -53,13 +55,12 @@ export default function OfflineStatusBar() {
   const [syncStatus, setSyncStatus] = useState('unknown');
   const [cachedCount, setCachedCount] = useState(0);
   const [syncingProducts, setSyncingProducts] = useState(false);
-  const [savingPhotos, setSavingPhotos] = useState(false);
   const [recheckingPhotos, setRecheckingPhotos] = useState(false);
-  const [photoProgress, setPhotoProgress] = useState(null);
   const [syncingSales, setSyncingSales] = useState(false);
   const [syncingChecks, setSyncingChecks] = useState(false);
   const [syncingMisc, setSyncingMisc] = useState(false);
   const firstRun = useRef(true);
+  const wasOnline = useRef(false);
   const bgStarted = useRef(false);
 
   const handleRecheckPhotos = async () => {
@@ -114,24 +115,22 @@ export default function OfflineStatusBar() {
     }
   }, []);
 
-  // navigator online/offline events
+  // Show Online only after the database endpoint actually responds.
   useEffect(() => {
-    const onOnline = () => {
-      setOnline(true);
-      showToast('Internet connection restored.');
-      refreshCounts();
-      // Auto-sync attendance & checklist queues in the background.
-      (async () => {
-        try {
-          await syncOfflineAttendanceToServer();
-          await syncOfflineChecklistToServer();
-        } catch (e) {
-          console.warn('[OfflineStatusBar] auto-sync attendance/checklist failed:', e);
-        } finally {
-          refreshCounts();
-        }
-      })();
+    let active = true;
+    const checkConnection = async () => {
+      if (!isBrowserOnline()) { if (active) setOnline(false); return; }
+      try {
+        await Promise.race([
+          sbSelect('products', { select: 'code', limit: 1 }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Connection check timed out')), 8000)),
+        ]);
+        if (active) setOnline(true);
+      } catch {
+        if (active) setOnline(false);
+      }
     };
+    const onOnline = () => { checkConnection(); refreshCounts(); };
     const onOffline = () => {
       setOnline(false);
       showToast('You can continue selling products while offline.');
@@ -150,28 +149,47 @@ export default function OfflineStatusBar() {
       showToast(msg);
     };
     window.addEventListener('online', onOnline);
+    checkConnection();
+    const connectionTimer = setInterval(checkConnection, 30 * 1000);
+    const onDatabaseUpdated = () => showToast('offline database updated.');
+    window.addEventListener('offline-database-updated', onDatabaseUpdated);
     window.addEventListener('offline', onOffline);
     window.addEventListener('royal-inventory-db-blocked', onDbBlocked);
     window.addEventListener('royal-inventory-db-update-required', onDbUpdateRequired);
     return () => {
+      active = false;
+      clearInterval(connectionTimer);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline-database-updated', onDatabaseUpdated);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('royal-inventory-db-blocked', onDbBlocked);
       window.removeEventListener('royal-inventory-db-update-required', onDbUpdateRequired);
     };
   }, [showToast, refreshCounts]);
 
+  useEffect(() => {
+    if (!online) { wasOnline.current = false; return; }
+    if (wasOnline.current) return;
+    wasOnline.current = true;
+    syncAllOfflineToServer()
+      .catch((error) => console.warn('[OfflineStatusBar] pending sync failed:', error))
+      .finally(() => {
+        queryClient.invalidateQueries({ queryKey: ['sales'] });
+        queryClient.invalidateQueries({ queryKey: ['inventory'] });
+        refreshCounts();
+      });
+  }, [online, refreshCounts]);
+
   // On first render: auto-sync if cache is empty or stale (>= 24 hours).
   // Also sync today's sales. Does NOT block rendering. Runs async in background.
   useEffect(() => {
+    if (!online) return;
     if (!firstRun.current) return;
     firstRun.current = false;
-    if (!online) return;
     (async () => {
-      // Auto-sync any attendance/checklist records queued while offline.
+      // A page may be reopened after the online event; retry every queue here too.
       try {
-        await syncOfflineAttendanceToServer();
-        await syncOfflineChecklistToServer();
+        await syncAllOfflineToServer();
         await refreshCounts();
       } catch (e) {
         console.warn('[OfflineStatusBar] initial attendance/checklist sync skipped:', e);
@@ -200,48 +218,6 @@ export default function OfflineStatusBar() {
       }
     })();
   }, [online, refreshCounts]);
-
-  const handleRefreshProducts = async () => {
-    if (!online) {
-      showToast('You are offline. Connect to the internet first to refresh.');
-      return;
-    }
-    if (syncingProducts) return;
-    setSyncingProducts(true);
-    try {
-      showToast('Refreshing data...');
-      await refreshAllData({
-        onInfo: (msg) => {
-          console.info('[OfflineStatusBar] refresh info:', msg);
-        },
-      });
-      await refreshCounts();
-      showToast('Data updated successfully.');
-    } catch (e) {
-      console.error(e);
-      showToast('Data could not be updated. Previously saved data will continue to be used.');
-    } finally {
-      setSyncingProducts(false);
-    }
-  };
-
-  const handleSavePhotos = async () => {
-    if (!online || savingPhotos || syncingProducts) return;
-    setSavingPhotos(true);
-    setPhotoProgress(null);
-    try {
-      const result = await saveProductPhotos(setPhotoProgress);
-      await refreshCounts();
-      showToast(result.failed
-        ? `Saved ${result.saved + result.skipped} of ${result.total} photos. ${result.failed} failed; try again.`
-        : `${result.total} photos are saved in this browser for offline use.`);
-    } catch (error) {
-      console.error('[OfflineStatusBar] save photos failed:', error);
-      showToast('Photos could not be saved. Check your connection and try again.');
-    } finally {
-      setSavingPhotos(false);
-    }
-  };
 
   const handleSyncSales = async () => {
     if (!online) {
@@ -563,57 +539,17 @@ export default function OfflineStatusBar() {
         </>
       )}
 
-      <button
-        type="button"
-        onClick={handleRefreshProducts}
-        disabled={!online || syncingProducts || savingPhotos}
-        style={{
-          padding: '4px 12px',
-          borderRadius: 999,
-          border: '1px solid var(--border-soft)',
-          background: '#141420',
-          color: !online || syncingProducts ? 'var(--text-muted)' : 'var(--text-main)',
-          cursor: !online || syncingProducts ? 'not-allowed' : 'pointer',
-          fontSize: 12,
-          fontWeight: 600,
-          whiteSpace: 'nowrap',
-        }}
-        title="Refresh product and sales data from server"
-      >
-        {syncingProducts ? 'Refreshing...' : 'Refresh Data'}
-      </button>
-      <button
-        type="button"
-        onClick={handleSavePhotos}
-        disabled={!online || syncingProducts || savingPhotos}
-        style={{
-          padding: '4px 12px',
-          borderRadius: 999,
-          border: '1px solid var(--border-soft)',
-          background: '#141420',
-          color: !online || syncingProducts || savingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
-          cursor: !online || syncingProducts || savingPhotos ? 'not-allowed' : 'pointer',
-          fontSize: 12,
-          fontWeight: 600,
-          whiteSpace: 'nowrap',
-        }}
-        title="Save all product photos in this browser for offline use"
-      >
-        {savingPhotos && photoProgress
-          ? `Saving Photos ${photoProgress.done}/${photoProgress.total}`
-          : savingPhotos ? 'Saving Photos...' : 'Save Photos'}
-      </button>
       {isAdmin && <button
         type="button"
         onClick={handleRecheckPhotos}
-        disabled={!online || syncingProducts || savingPhotos || recheckingPhotos}
+        disabled={!online || syncingProducts || recheckingPhotos}
         style={{
           padding: '4px 12px',
           borderRadius: 999,
           border: '1px solid var(--border-soft)',
           background: '#141420',
-          color: !online || syncingProducts || savingPhotos || recheckingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
-          cursor: !online || syncingProducts || savingPhotos || recheckingPhotos ? 'not-allowed' : 'pointer',
+          color: !online || syncingProducts || recheckingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
+          cursor: !online || syncingProducts || recheckingPhotos ? 'not-allowed' : 'pointer',
           fontSize: 12,
           fontWeight: 600,
           whiteSpace: 'nowrap',

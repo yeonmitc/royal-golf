@@ -83,8 +83,11 @@ export default function InventoryPage() {
     setPopularQuantities(null);
     setPopularOnly(true);
     try {
-      setPopularQuantities(await getSalesQuantitiesAllTime());
+      const quantities = await getSalesQuantitiesAllTime();
+      if (!quantities) throw new Error('Sales data is not cached.');
+      setPopularQuantities(quantities);
     } catch {
+      setPopularOnly(false);
       setPopularError(true);
     } finally {
       setPopularLoading(false);
@@ -100,6 +103,7 @@ export default function InventoryPage() {
     setNotSoldLoading(true);
     try {
       const quantities = await getSalesQuantitiesForLastSixMonths();
+      if (!quantities) throw new Error('Sales data is not cached.');
       setRecentSoldQuantities(quantities);
       setOnlyZeroStock(false);
       setOnlyNotSold(true);
@@ -232,16 +236,13 @@ export default function InventoryPage() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
           <div className="inventory-actions" style={{ maxWidth: '100%', flexWrap: 'wrap' }}>
-            <Button variant={category === 'G' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'G'} onClick={() => setCategory(category === 'G' ? '' : 'G')}>Golf</Button>
-            <Button variant={category === 'L' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'L'} onClick={() => setCategory(category === 'L' ? '' : 'L')}>Luxury</Button>
-            <Button variant={category === 'S' ? 'primary' : 'outline'} size="sm" aria-pressed={category === 'S'} onClick={() => setCategory(category === 'S' ? '' : 'S')}>Shop</Button>
-            <Button variant={gender === 'M' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'M'} onClick={() => setGender(gender === 'M' ? '' : 'M')}>Man</Button>
-            <Button variant={gender === 'W' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'W'} onClick={() => setGender(gender === 'W' ? '' : 'W')}>Woman</Button>
-            <Button variant={gender === 'A' ? 'primary' : 'outline'} size="sm" aria-pressed={gender === 'A'} onClick={() => setGender(gender === 'A' ? '' : 'A')}>Acc</Button>
+            {CATEGORY_FILTERS.map(({ label, code }) => <Button key={code} variant={category === code ? 'primary' : 'outline'} size="sm" aria-pressed={category === code} onClick={() => setCategory(category === code ? '' : code)}>{label}</Button>)}
+            {GENDER_FILTERS.map(({ label, code }) => <Button key={code} variant={gender === code ? 'primary' : 'outline'} size="sm" aria-pressed={gender === code} onClick={() => setGender(gender === code ? '' : code)}>{label}</Button>)}
             {TYPE_FILTERS.map(({ label, code }) => (
-              <Button key={label} variant={code && productType === code ? 'primary' : 'outline'} size="sm" aria-pressed={Boolean(code && productType === code)} disabled={!code} onClick={() => setProductType(productType === code ? '' : code)}>{label}</Button>
+              <Button key={label} variant={productType === code ? 'primary' : 'outline'} size="sm" aria-pressed={productType === code} disabled={!code} onClick={() => setProductType(productType === code ? '' : code)}>{label}</Button>
             ))}
             <Button variant={popularOnly ? 'primary' : 'outline'} size="sm" aria-pressed={popularOnly} disabled={popularLoading} onClick={togglePopular}>{popularLoading ? 'Popular...' : 'Popular'}</Button>
+            {(category || gender || productType || popularOnly) && <Button variant="outline" size="sm" onClick={() => { setCategory(''); setGender(''); setProductType(''); if (popularOnly) togglePopular(); }}>Clear filters</Button>}
           </div>
           <div
             style={{

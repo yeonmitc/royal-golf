@@ -1,6 +1,6 @@
 -- Anyone using the site's publishable/anon key may create or replace the two
 -- generated WebP files for an existing product. Bucket MIME and 100 KB limits
--- were configured by 20261209060000_add_product_photo.sql.
+-- were configured by 20261209_add_product_photo.sql.
 -- This migration does not grant DELETE.
 
 drop policy if exists "Admin Insert product-photos" on storage.objects;

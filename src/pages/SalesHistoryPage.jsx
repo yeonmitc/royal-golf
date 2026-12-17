@@ -1,5 +1,5 @@
 // src/pages/SalesHistoryPage.jsx
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ellaIcon from '../assets/ella.svg';
@@ -14,6 +14,9 @@ import SalesTable from '../features/sales/components/SalesTable';
 import { isJudyConsignmentCode, recognizedRevenue } from '../features/sales/judyRevenue';
 import { useSalesHistoryFiltered } from '../features/sales/salesHooks';
 import { getPhotoPublicUrl, sbSelect } from '../db/supabaseRest';
+import { useToast } from '../context/ToastContext';
+import { syncAllOfflineToServer } from '../features/offline/offlineSync';
+import { isBrowserOnline } from '../features/offline/offlineDB';
 
 const EMPTY_ROWS = [];
 
@@ -25,6 +28,28 @@ function toInputDate(d) {
 }
 
 export default function SalesHistoryPage() {
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const [syncingPending, setSyncingPending] = useState(false);
+  const syncPending = async () => {
+    if (syncingPending || !isBrowserOnline()) return;
+    setSyncingPending(true);
+    try {
+      const results = await syncAllOfflineToServer();
+      const failed = Object.values(results).reduce((count, result) => count + (result?.failed || (result?.error ? 1 : 0)), 0);
+      const synced = Object.values(results).reduce((count, result) => count + (result?.success || 0), 0);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+      ]);
+      showToast(failed ? `${synced} synced. ${failed} records still pending.` : `${synced} pending records synced.`);
+    } catch {
+      showToast('Sync failed. Pending records are still saved on this device.');
+    } finally {
+      setSyncingPending(false);
+    }
+  };
   // UI 입력값
   const today = toInputDate(new Date());
   const OPEN_DATE = '2025-12-17';
@@ -232,6 +257,7 @@ export default function SalesHistoryPage() {
   }, [guideMenuOpen]);
 
   const allRows = salesData?.rows ?? EMPTY_ROWS;
+  const hasPendingSales = allRows.some((row) => row._offlinePending);
   const visibleRows = useMemo(() => {
     const base = (allRows || []).filter((r) => {
       const isRefunded = Boolean(r?.isRefunded) || Boolean(r?.refundedAt);
@@ -260,7 +286,7 @@ export default function SalesHistoryPage() {
       const gid = r.guideId;
       const localGuideName = String(r?.localGuideName || '').trim();
       const isMrMoon = (gid && mrMoonGuideIds.has(String(gid))) || localGuideName === MR_MOON_CASH_DISCOUNT_ID;
-      const isElla = gid && ellaGuideIds.has(String(gid));
+      const isElla = Boolean(r.isElla) || (gid && ellaGuideIds.has(String(gid)));
       const isKakao = !gid && localGuideName === KAKAO_FRIEND_ID;
 
       if (selectedGuideId === '__ALL_GUIDES__') {
@@ -688,7 +714,10 @@ export default function SalesHistoryPage() {
 
   return (
     <div className="page-container">
-      <h2 style={{ marginBottom: 12 }}>Sales History</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <h2 style={{ margin: 0 }}>Sales History</h2>
+        {hasPendingSales && <Button variant="outline" size="sm" type="button" onClick={syncPending} disabled={syncingPending || !isBrowserOnline()} loading={syncingPending}>🔄 Sync</Button>}
+      </div>
 
       <div style={{ marginBottom: 12 }}>
         <div

@@ -1,14 +1,19 @@
 import * as local from './salesApi';
 import * as supabase from './salesApiSupabase';
+import { getTodaySalesCache, isBrowserOnline } from '../offline/offlineDB';
+import { readFileDatabase } from '../offline/fileDatabase';
 
 function isNetworkFailure(err) {
   if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return true;
   const msg = String(err?.message || '');
   return (
     err?.name === 'TypeError' ||
+    err?.name === 'AbortError' ||
     msg.includes('Failed to fetch') ||
     msg.includes('NetworkError') ||
-    msg.includes('Load failed')
+    msg.includes('Load failed') ||
+    msg.includes('The user aborted a request') ||
+    msg.includes('signal is aborted without reason')
   );
 }
 
@@ -60,7 +65,7 @@ function offlineSalesToNormalized(rows) {
       localGuideName,
       guideName,
       isMrMoon,
-      isElla: false,
+      isElla: guideName.toLowerCase().includes('ella'),
       isPeter,
       isKakaoFriend: isKakao,
       commission: Number(r.guide_commission_snapshot || 0),
@@ -158,6 +163,33 @@ export function getSaleItemsBySaleId(saleId) {
 }
 
 export async function getSalesHistoryFilteredResult(args) {
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const readLocalHistory = async () => {
+    if (args?.fromDate === todayKey && args?.toDate === todayKey) {
+      const cached = await getTodaySalesCache(todayKey);
+      const query = String(args?.query || '').trim().toLowerCase();
+      const rows = query ? cached.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
+        .some((value) => String(value || '').toLowerCase().includes(query))) : cached;
+      return { hasAnySales: cached.length > 0, rows };
+    }
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    if (args?.fromDate === yesterdayKey && args?.toDate === yesterdayKey) {
+      const snapshot = await readFileDatabase();
+      if (snapshot?.yesterdaySales) {
+        const query = String(args?.query || '').trim().toLowerCase();
+        const rows = query ? snapshot.yesterdaySales.filter((row) => [row.code, row.nameKo, row.sizeDisplay, row.color]
+          .some((value) => String(value || '').toLowerCase().includes(query))) : snapshot.yesterdaySales;
+        return { hasAnySales: snapshot.yesterdaySales.length > 0, rows };
+      }
+    }
+    return local.getSalesHistoryFilteredResult(args);
+  };
+  if (!isBrowserOnline()) {
+    return mergeWithOfflineSales(await readLocalHistory(), args?.fromDate, args?.toDate);
+  }
   try {
     const result = await supabase.getSalesHistoryFilteredResult(args);
     // Merge unsynced offline sales into server results
@@ -165,7 +197,7 @@ export async function getSalesHistoryFilteredResult(args) {
   } catch (e) {
     if (isNetworkFailure(e)) {
       // Offline: try local DB, then merge offline sales
-      const localResult = await local.getSalesHistoryFilteredResult(args);
+      const localResult = await readLocalHistory();
       return await mergeWithOfflineSales(localResult, args?.fromDate, args?.toDate);
     }
     throw e;

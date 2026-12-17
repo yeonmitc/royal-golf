@@ -4,12 +4,12 @@ import { syncProductsToCache } from './offlineSync';
 
 export const PHOTO_CACHE_NAME = 'royal-shop-product-photos-v1';
 
-export async function saveProductPhotos(onProgress) {
+export async function saveProductPhotos(onProgress, { refreshProducts = true } = {}) {
   if (!isBrowserOnline()) throw new Error('OFFLINE');
   if (!('caches' in window)) throw new Error('CACHE_UNAVAILABLE');
 
   // Refresh photo paths first so newly added products are included.
-  await syncProductsToCache();
+  if (refreshProducts) await syncProductsToCache();
   const products = await getAllCachedProducts();
   const urls = [...new Set(products.flatMap((product) => {
     if (!product.photo_path) return [];
