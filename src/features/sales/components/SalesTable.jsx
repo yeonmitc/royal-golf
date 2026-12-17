@@ -73,6 +73,7 @@ export default function SalesTable({
   const { data: guides = [] } = useQuery({
     queryKey: ['guides', 'active'],
     queryFn: getGuides,
+    networkMode: 'always',
     staleTime: Infinity,
   });
   const { mutateAsync: setGroupGuide, isPending: settingGuide } = useSetSaleGroupGuideMutation();

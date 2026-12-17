@@ -235,6 +235,7 @@ export default function SellPage({ calculatorRoute = false }) {
   const { data: guides } = useQuery({
     queryKey: ['guides'],
     queryFn: getGuides,
+    networkMode: 'always',
     staleTime: 1000 * 60 * 5,
   });
 

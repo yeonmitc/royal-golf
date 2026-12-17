@@ -5,6 +5,8 @@ import Modal from '../components/common/Modal';
 import { useToast } from '../context/ToastContext';
 import { sbDelete, sbInsert, sbSelect, sbUpdate } from '../db/supabaseRest';
 import { useEmployees } from '../features/employees/employeesHooks';
+import { readFileDatabase } from '../features/offline/fileDatabase';
+import { getMeta } from '../features/offline/offlineDB';
 import { fetchReferenceExchangeRates, fetchShopExchangeRates, readShopExchangeRates, saveShopExchangeRates, updateShopExchangeRates } from '../features/sales/shopExchangeRates';
 import { getThreeStaffDailyRate, getThreeStaffShiftsForDate, getWeekendNewShiftsForDate } from '../features/employees/threeStaffSchedule';
 import { useAdminStore } from '../store/adminStore';
@@ -645,8 +647,20 @@ export default function SchedulerPage() {
   }, [employees]);
 
   const loadMonth = useCallback(async () => {
+    const loadCachedMonth = async () => {
+      const snapshot = await readFileDatabase().catch(() => null);
+      const schedules = Array.isArray(snapshot?.schedules) ? snapshot.schedules : await getMeta('schedules_cache');
+      if (!Array.isArray(schedules)) return false;
+      setManualScheduleAvailable(true);
+      setRows(schedules.filter((row) => row.work_date >= monthStartKey && row.work_date <= monthEndKey));
+      return true;
+    };
     try {
       setLoading(true);
+      if (!navigator.onLine) {
+        if (!await loadCachedMonth()) throw new Error('SCHEDULE_CACHE_MISSING');
+        return;
+      }
       const baseQuery = {
         filters: [
           { column: 'work_date', op: 'gte', value: monthStartKey },
@@ -686,6 +700,13 @@ export default function SchedulerPage() {
       }
     } catch (e) {
       const msg = String(e?.message || e);
+      if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(msg)) {
+        try {
+          if (await loadCachedMonth()) return;
+        } catch (cacheError) {
+          console.warn('[Scheduler] Local schedule unavailable:', cacheError);
+        }
+      }
       if (msg === 'SUPABASE_CONFIG_MISSING') {
         showToast(
           'Supabase 설정이 없습니다. .env에 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY를 넣어주세요.'

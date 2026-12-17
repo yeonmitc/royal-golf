@@ -1,7 +1,7 @@
 import { sbSelect } from '../../db/supabaseRest';
 import { refreshInventorySalesQuantities } from '../products/leastSoldProducts';
 import { countPhotoFiles, fileDatabaseCounts, readFileDatabase, writeFileDatabase } from './fileDatabase';
-import { isBrowserOnline, setMeta } from './offlineDB';
+import { getMeta, isBrowserOnline, setMeta } from './offlineDB';
 import { refreshAllData, syncProductsToCache, syncTodaySalesToCache } from './offlineSync';
 import { getGuides } from '../guides/guideApi';
 import { saveProductPhotos } from './photoCache';
@@ -203,7 +203,15 @@ export async function syncBrowserDatabase({ onProgress } = {}) {
   onProgress?.({ percent: 0, stage: 'Refreshing data' });
   const result = await refreshAllData();
   if (result.products?.error || result.guides?.error || result.todaySales?.error) throw new Error('SERVER_SYNC_INCOMPLETE');
+  if (!Array.isArray(await getMeta('rg_guides_cache'))) throw new Error('GUIDE_CACHE_SAVE_FAILED');
   await refreshInventorySalesQuantities();
+
+  const { employees, schedules } = await fetchReferenceData(['employees', 'schedules']);
+  await setMeta('employees_cache', employees);
+  await setMeta('schedules_cache', schedules);
+  if (!Array.isArray(await getMeta('employees_cache')) || !Array.isArray(await getMeta('schedules_cache'))) {
+    throw new Error('STAFF_CACHE_SAVE_FAILED');
+  }
 
   // Store yesterdaySales into IndexedDB for mobile offline use
   try {

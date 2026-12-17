@@ -15,7 +15,7 @@ import {
   readFileDatabase,
   saveDatabaseFolderPath,
 } from '../features/offline/fileDatabase';
-import { isBrowserOnline } from '../features/offline/offlineDB';
+import { getMeta, isBrowserOnline } from '../features/offline/offlineDB';
 import { fetchMonthlyAttendance } from '../features/attendance/attendanceApi';
 import { fetchChecklistDailyMonth } from '../features/checklist/checklistApi';
 import { fetchEmployees } from '../features/employees/employeesApi';
@@ -168,30 +168,39 @@ export default function HomePage() {
     const todayKey = dateKey(today);
     const startKey = `${year}-${String(month).padStart(2, '0')}-01`;
     const endKey = dateKey(new Date(year, month, 0));
-    const loadStaff = async () => {
-      if (!isBrowserOnline()) {
-        const saved = await readFileDatabase();
-        if (!saved?.employees || !saved?.schedules) throw new Error('STAFF_CACHE_MISSING');
-        return [
-          saved.employees,
-          saved.schedules,
-          saved.monthlyAttendance || [],
-          saved.monthlyChecklist || [],
-        ];
-      }
-      return Promise.all([
-        fetchEmployees(),
-        sbSelect('employee_schedules', {
-          select: 'employee_id,work_date,shift_type,manual_start_time,manual_hours',
-          filters: [
-            { column: 'work_date', op: 'gte', value: startKey },
-            { column: 'work_date', op: 'lte', value: endKey },
-          ],
-          limit: 1000,
-        }),
-        fetchMonthlyAttendance(year, month),
-        fetchChecklistDailyMonth(year, month),
+    const loadCachedStaff = async () => {
+      const saved = await readFileDatabase().catch(() => null);
+      const [employees, schedules, attendance, checklists] = await Promise.all([
+        saved?.employees ?? getMeta('employees_cache'),
+        saved?.schedules ?? getMeta('schedules_cache'),
+        saved?.monthlyAttendance ?? getMeta('monthly_attendance_cache', []),
+        saved?.monthlyChecklist ?? getMeta('monthly_checklist_cache', []),
       ]);
+      if (!Array.isArray(employees) || !Array.isArray(schedules)) throw new Error('STAFF_CACHE_MISSING');
+      return [employees, schedules, attendance || [], checklists || []];
+    };
+    const loadStaff = async () => {
+      if (!isBrowserOnline()) return loadCachedStaff();
+      try {
+        return await Promise.all([
+          fetchEmployees(),
+          sbSelect('employee_schedules', {
+            select: 'employee_id,work_date,shift_type,manual_start_time,manual_hours',
+            filters: [
+              { column: 'work_date', op: 'gte', value: startKey },
+              { column: 'work_date', op: 'lte', value: endKey },
+            ],
+            limit: 1000,
+          }),
+          fetchMonthlyAttendance(year, month),
+          fetchChecklistDailyMonth(year, month),
+        ]);
+      } catch (error) {
+        if (/failed to fetch|networkerror|load failed/i.test(String(error?.message || error))) {
+          return loadCachedStaff();
+        }
+        throw error;
+      }
     };
     loadStaff()
       .then(([employees, schedules, attendance, checklists]) => {

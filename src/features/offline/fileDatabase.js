@@ -49,10 +49,10 @@ export async function chooseDatabaseFolder() {
   return handle;
 }
 
-async function permittedFolder({ request = false } = {}) {
+async function permittedFolder({ request = false, mode = 'read' } = {}) {
   const handle = await getDatabaseFolder();
   if (!handle) return null;
-  const options = { mode: 'readwrite' };
+  const options = { mode };
   try {
     const permission = await handle.queryPermission(options);
     if (permission === 'granted') return handle;
@@ -62,7 +62,7 @@ async function permittedFolder({ request = false } = {}) {
 }
 
 export async function hasDatabaseFolderPermission() {
-  return Boolean(await permittedFolder());
+  return Boolean(await permittedFolder({ mode: 'readwrite' }));
 }
 
 export async function readFileDatabase() {
@@ -72,16 +72,29 @@ export async function readFileDatabase() {
     const readJson = async (name) => JSON.parse(await (await (await folder.getFileHandle(name)).getFile()).text());
     const meta = await readJson(META_FILE);
     if (meta.version !== 1) return null;
-    const tables = await Promise.all(Object.values(TABLE_FILES).map(readJson));
+    const tables = await Promise.all(Object.values(TABLE_FILES).map(async (name) => {
+      try {
+        return await readJson(name);
+      } catch (error) {
+        if (error?.name === 'NotFoundError') return null;
+        if (error instanceof SyntaxError) {
+          console.warn(`[fileDatabase] Invalid JSON in ${name}:`, error);
+          return null;
+        }
+        throw error;
+      }
+    }));
     const snapshot = {
       ...meta,
       ...Object.fromEntries(Object.keys(TABLE_FILES).map((key, index) => [key, tables[index]])),
     };
-    const inventoryByCode = new Map(snapshot.inventories.map((row) => [row.code, row]));
-    snapshot.products = snapshot.products.map((row) => ({
-      ...row,
-      sizes_json: inventoryByCode.get(row.code) || null,
-    }));
+    if (Array.isArray(snapshot.products)) {
+      const inventoryByCode = new Map((snapshot.inventories || []).map((row) => [row.code, row]));
+      snapshot.products = snapshot.products.map((row) => ({
+        ...row,
+        sizes_json: inventoryByCode.get(row.code) || row.sizes_json || null,
+      }));
+    }
     return snapshot;
   } catch (error) {
     if (error?.name === 'NotFoundError') return null;
@@ -90,7 +103,7 @@ export async function readFileDatabase() {
 }
 
 export async function refreshSaleFilesFromCache() {
-  const folder = await permittedFolder();
+  const folder = await permittedFolder({ mode: 'readwrite' });
   if (!folder) return false;
   const [products, todaySales, todayDate, salesQuantities] = await Promise.all([
     db.table('product_cache').toArray(),
@@ -123,7 +136,7 @@ export async function refreshSaleFilesFromCache() {
 }
 
 export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true } = {}) {
-  const folder = await permittedFolder({ request: requestPermission });
+  const folder = await permittedFolder({ request: requestPermission, mode: 'readwrite' });
   if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');
   const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist, pendingRefunds] = await Promise.all([
     db.table('product_cache').toArray(),
@@ -414,7 +427,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
 }
 
 export async function mirrorPendingTables() {
-  const folder = await permittedFolder();
+  const folder = await permittedFolder({ mode: 'readwrite' });
   if (!folder) return false;
   const tables = [
     ['pending_sales.json', 'offline_sales'],
