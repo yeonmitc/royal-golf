@@ -149,3 +149,13 @@ export async function replaceCachedProducts(rows, updatedAtIso) {
     throw e;
   }
 }
+
+export async function updateCachedProduct(code, changes) {
+  const productCode = String(code || '').trim();
+  if (!productCode) return;
+  const table = db.table('product_cache');
+  const previous = await getCachedProductByCode(productCode);
+  if (!previous) return;
+  const next = { ...previous, ...changes, code: productCode, updated_at: new Date().toISOString() };
+  await table.put(next);
+}

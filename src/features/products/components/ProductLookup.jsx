@@ -101,13 +101,21 @@ export default function ProductLookup({
 
   async function saveColorSettings() {
     if (isColorPending) return;
+    if (!isAdmin) {
+      openLoginModal();
+      return;
+    }
     if (localMixColors.length !== localMixColorCount) {
       showToast(`Select ${localMixColorCount} Mix colors.`);
       return;
     }
     try {
       await updateMixColors({ code: prod.code, colors: localMixColors });
-      await refetch();
+      const refreshed = await refetch();
+      const savedColors = refreshed.data?.mixColors;
+      if (!Array.isArray(savedColors) || savedColors.length !== localMixColors.length || savedColors.some((color, index) => color !== localMixColors[index])) {
+        throw new Error('Saved color settings could not be verified. Refresh the product and try again.');
+      }
       setColorSettingOpen(false);
       showToast('Color settings saved.');
     } catch (error) {
@@ -293,7 +301,11 @@ export default function ProductLookup({
   }
 
   async function saveChanges() {
-    if (!code) return;
+    if (!code || isPending) return;
+    if (!isAdmin) {
+      openLoginModal();
+      return;
+    }
 
     try {
       const trimmedCode = String(code).trim().toUpperCase();
@@ -312,7 +324,6 @@ export default function ProductLookup({
       await upsertProd({
         code: trimmedCode,
         nameKo: newName,
-        ...(String(prod?.colorCode || '').toUpperCase() === 'MX' ? { mixColors: localMixColors } : {}),
         salePricePhp: newPrice,
         cprice: Number(localCprice || 0),
         kprice: Number(localKprice || 0),
@@ -320,6 +331,10 @@ export default function ProductLookup({
         p2price: Number(localP2price || 0),
         p3price: Number(localP3price || 0),
       });
+
+      if (String(prod?.colorCode || '').toUpperCase() === 'MX') {
+        await updateMixColors({ code: trimmedCode, colors: localMixColors });
+      }
 
       setEditLocal(false);
       setSizeChanges({});
@@ -947,7 +962,7 @@ export default function ProductLookup({
               )}
               {edit && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-                  <Button variant="primary" size="sm" disabled={isPending} onClick={saveChanges}>
+                  <Button variant="primary" size="sm" disabled={isPending || isColorPending} onClick={saveChanges}>
                     Save Changes
                   </Button>
                 </div>

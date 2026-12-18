@@ -5,6 +5,7 @@ import { requireAdminOrThrow } from '../../utils/admin';
 import codePartsSeed from '../../db/seed/seed-code-parts.json';
 import { getSizeOptionsByCode } from '../../utils/sizeMapper';
 import { buildOfflineInventoryList, getAllCachedProducts, getCachedProductByCode, isBrowserOnline } from '../offline/offlineDB';
+import { updateCachedProduct } from '../offline/productCache';
 import { processDetailPhoto, generateThumbnail, validatePhotoFile } from '../../utils/imageUtils';
 
 const SIZE_ORDER = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL', '7XL', '8XL', 'Free'];
@@ -260,11 +261,12 @@ export async function getProductByCode(code) {
   if (!code) return null;
   const c = String(code).trim();
 
-  const localProduct = await getCachedProductByCode(c);
+  const online = isBrowserOnline();
+  const localProduct = online ? null : await getCachedProductByCode(c);
   if (localProduct) return normalizeProductRow(localProduct);
 
   const { getDatabaseFolder } = await import('../offline/fileDatabase');
-  if (await getDatabaseFolder().catch(() => null)) {
+  if (!online && await getDatabaseFolder().catch(() => null)) {
     const cached = await getCachedProductByCode(c);
     if (cached) return normalizeProductRow(cached);
   }
@@ -914,9 +916,17 @@ export async function upsertProduct(payload) {
     limit: 1,
   });
   if (Array.isArray(existing) && existing.length > 0) {
-    await sbUpdate('products', values, {
+    const updated = await sbUpdate('products', values, {
       filters: [{ column: 'code', op: 'eq', value: code }],
-      returning: 'minimal',
+      returning: 'representation',
+    });
+    if (!Array.isArray(updated) || updated.length !== 1) throw new Error('Product settings were not saved.');
+    const saved = updated[0];
+    await updateCachedProduct(code, {
+      ...(saved.name !== undefined ? { name: saved.name } : {}),
+      ...(saved.sale_price !== undefined ? { sale_price: saved.sale_price } : {}),
+      ...(saved.free_gift !== undefined ? { free_gift: saved.free_gift } : {}),
+      ...(saved.mix_colors !== undefined ? { mix_colors: saved.mix_colors } : {}),
     });
   } else {
     const nextNo = row.no ? row.no : await getNextProductNo();
@@ -929,6 +939,12 @@ export async function upsertProduct(payload) {
     if (insertValues.p2price === undefined) insertValues.p2price = 0;
     if (insertValues.p3price === undefined) insertValues.p3price = 0;
     await sbInsert('products', [{ code, ...insertValues }], { returning: 'minimal' });
+    await updateCachedProduct(code, {
+      name: insertValues.name || '',
+      sale_price: insertValues.sale_price || 0,
+      free_gift: Boolean(insertValues.free_gift),
+      mix_colors: Array.isArray(insertValues.mix_colors) ? insertValues.mix_colors : [],
+    });
   }
   return code;
 }
@@ -942,8 +958,14 @@ export async function updateProductMixColors({ code, colors }) {
   }
   const updated = await sbUpdate('products', { mix_colors: selected }, {
     filters: [{ column: 'code', op: 'eq', value: productCode }],
+    returning: 'representation',
   });
   if (!Array.isArray(updated) || updated.length !== 1) throw new Error('Color settings were not saved.');
+  const savedColors = updated[0]?.mix_colors;
+  if (!Array.isArray(savedColors) || savedColors.length !== selected.length || savedColors.some((color, index) => color !== selected[index])) {
+    throw new Error('Saved color settings could not be verified.');
+  }
+  await updateCachedProduct(productCode, { mix_colors: savedColors });
   return productCode;
 }
 
@@ -1165,10 +1187,11 @@ export async function updateInventoryQuantities(code, sizeQtyMap) {
     if (!existingNo) {
       values.no = await getNextInventoryNo();
     }
-    await sbUpdate('inventories', values, {
+    const updated = await sbUpdate('inventories', values, {
       filters: [{ column: 'code', op: 'eq', value: c }],
-      returning: 'minimal',
+      returning: 'representation',
     });
+    if (!Array.isArray(updated) || updated.length !== 1) throw new Error('Inventory quantities were not saved.');
   } else {
     const insertRow = { code: c };
     for (const sizeKey of SIZE_ORDER) {
@@ -1187,6 +1210,7 @@ export async function updateInventoryQuantities(code, sizeQtyMap) {
     limit: 1,
   });
   const row = invRows?.[0];
+  if (row) await updateCachedProduct(c, { sizes_json: JSON.stringify(row) });
   return { code: c, totalStock: sumInventoriesRow(row, c) };
 }
 
