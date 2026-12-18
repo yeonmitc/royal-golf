@@ -3,6 +3,7 @@ import { isBrowserOnline } from './networkUtils';
 import { sbSelect } from '../../db/supabaseRest';
 
 const QUEUE_KEY = 'pending_sale_edits';
+const COMPLETED_KEY = 'completed_sale_edit_tokens';
 let syncEditsInFlight = null;
 
 export async function getPendingSaleEdits() {
@@ -15,13 +16,21 @@ export async function queueSaleEdit(kind, payload) {
     ? payload.saleGroupId : (payload.saleId || payload.saleGroupId);
   const key = `${kind}:${target}`;
   const token = crypto.randomUUID();
+  let previousToken;
   await db.transaction('rw', db.table('app_meta'), async () => {
     const pending = await getPendingSaleEdits();
+    previousToken = pending.find((change) => change.key === key)?.token;
     await db.table('app_meta').put({
       key: QUEUE_KEY,
       value: [...pending.filter((change) => change.key !== key), { key, token, kind, payload }],
     });
   });
+  try {
+    const { mirrorSaleEditChange } = await import('./fileDatabase');
+    await mirrorSaleEditChange({ key, token, kind, payload }, previousToken);
+  } catch (error) {
+    console.warn('[guideQueue] Sale edit could not be mirrored to the folder:', error);
+  }
   window.dispatchEvent(new Event('offline-sale-edit-queue-updated'));
   return { ok: true, _offlineQueued: true };
 }
@@ -70,11 +79,22 @@ async function runPendingSaleEdits() {
       await handler(payload);
       await db.transaction('rw', db.table('app_meta'), async () => {
         const current = await getPendingSaleEdits();
+        const completed = (await db.table('app_meta').get(COMPLETED_KEY))?.value || [];
+        await db.table('app_meta').put({
+          key: COMPLETED_KEY,
+          value: completed.includes(change.token) ? completed : [...completed, change.token],
+        });
         await db.table('app_meta').put({
           key: QUEUE_KEY,
           value: current.filter((item) => item.key !== change.key || item.token !== change.token),
         });
       });
+      try {
+        const { removeMirroredSaleEdit } = await import('./fileDatabase');
+        await removeMirroredSaleEdit(change.key, change.token);
+      } catch (error) {
+        console.warn('[guideQueue] Completed edit remains in folder until the next write:', error);
+      }
       success += 1;
     } catch (error) {
       errors.push({ key: change.key, error: String(error?.message || error) });

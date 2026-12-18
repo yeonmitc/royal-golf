@@ -18,6 +18,7 @@ const TABLE_FILES = {
   pendingAttendance: 'pending_attendance.json',
   pendingChecklist: 'pending_checklist.json',
   pendingRefunds: 'pending_refunds.json',
+  pendingSaleEdits: 'pending_sale_edits.json',
   employees: 'employees.json',
   schedules: 'employee_schedules.json',
   monthlyAttendance: 'monthly_attendance.json',
@@ -26,6 +27,59 @@ const TABLE_FILES = {
   exchangeRates: 'shop_exchange_rates.json',
 };
 const META_FILE = 'database_meta.json';
+const SALE_EDITS_KEY = 'pending_sale_edits';
+const COMPLETED_SALE_EDIT_TOKENS_KEY = 'completed_sale_edit_tokens';
+
+async function readBrowserSaleEdits() {
+  const rows = (await db.table('app_meta').get(SALE_EDITS_KEY))?.value ?? [];
+  if (!Array.isArray(rows)) throw new Error('INVALID_PENDING_SALE_EDITS');
+  return rows;
+}
+
+async function writeBrowserSaleEdits(rows) {
+  await db.table('app_meta').put({ key: SALE_EDITS_KEY, value: rows });
+}
+
+function mergeSaleEdits(folderRows, browserRows) {
+  const merged = new Map();
+  for (const row of [...folderRows, ...browserRows]) {
+    if (!row?.key || !row?.token || !row?.kind || !row?.payload) {
+      throw new Error('INVALID_PENDING_SALE_EDITS');
+    }
+    const existing = merged.get(row.key);
+    if (existing && existing.token !== row.token) {
+      throw new Error('PENDING_SALE_EDIT_CONFLICT');
+    }
+    merged.set(row.key, row);
+  }
+  return [...merged.values()];
+}
+
+async function readSaleEditFile(folder) {
+  try {
+    const file = await (await folder.getFileHandle(TABLE_FILES.pendingSaleEdits)).getFile();
+    const rows = JSON.parse(await file.text());
+    if (!Array.isArray(rows)) throw new Error('INVALID_PENDING_SALE_EDITS');
+    const completed = (await db.table('app_meta').get(COMPLETED_SALE_EDIT_TOKENS_KEY))?.value || [];
+    const completedTokens = new Set(completed);
+    return rows.filter((row) => !completedTokens.has(row?.token));
+  } catch (error) {
+    if (error?.name === 'NotFoundError') return [];
+    throw error;
+  }
+}
+
+async function writeSaleEditFile(folder, rows) {
+  const file = await folder.getFileHandle(TABLE_FILES.pendingSaleEdits, { create: true });
+  const writer = await file.createWritable();
+  try {
+    await writer.write(JSON.stringify(rows, null, 2));
+    await writer.close();
+  } catch (error) {
+    await writer.abort();
+    throw error;
+  }
+}
 
 export async function getDatabaseFolder() {
   return (await db.table('offline_file_handles').get(HANDLE_KEY))?.handle || null;
@@ -186,7 +240,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   const yesterdayDate = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
-  const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist, pendingRefunds] = await Promise.all([
+  const [products, todaySales, guides, salesQuantities, todayDate, pendingSales, pendingStockChecks, pendingAttendance, pendingChecklist, pendingRefunds, browserSaleEdits] = await Promise.all([
     db.table('product_cache').toArray(),
     db.table('today_sales').toArray(),
     getMeta('rg_guides_cache', []),
@@ -197,7 +251,9 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     db.table('offline_attendance').toArray(),
     db.table('offline_checklist').toArray(),
     db.table('offline_refunds').toArray(),
+    readBrowserSaleEdits(),
   ]);
+  const pendingSaleEdits = mergeSaleEdits(await readSaleEditFile(folder), browserSaleEdits);
   const snapshot = {
     version: 1,
     syncedAt: new Date().toISOString(),
@@ -224,6 +280,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     pendingAttendance,
     pendingChecklist,
     pendingRefunds,
+    pendingSaleEdits,
     employees: referenceData.employees || [],
     schedules: referenceData.schedules || [],
     monthlyAttendance: referenceData.monthlyAttendance || [],
@@ -246,10 +303,16 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
       throw error;
     }
   };
-  for (const [key, name] of Object.entries(TABLE_FILES).filter(([key]) => !keys || keys.includes(key))) {
+  for (const [key, name] of Object.entries(TABLE_FILES).filter(([key]) => key !== 'pendingSaleEdits' && (!keys || keys.includes(key)))) {
     await writeText(name, JSON.stringify(snapshot[key], null, 2));
     advance();
   }
+  const latestSaleEdits = mergeSaleEdits(await readSaleEditFile(folder), await readBrowserSaleEdits());
+  if (!keys || keys.includes('pendingSaleEdits')) {
+    await writeSaleEditFile(folder, latestSaleEdits);
+    advance();
+  }
+  await writeBrowserSaleEdits(latestSaleEdits);
   const photosFolder = writePhotos ? await folder.getDirectoryHandle('photos', { create: true }) : null;
   const photoCache = writePhotos ? await caches.open(PHOTO_CACHE_NAME) : null;
   const previousProducts = new Map((previous?.products || []).map((row) => [row.code, row]));
@@ -274,7 +337,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
       advance();
     }
   }
-  const { products: _products, inventories: _inventories, guides: _guides, todaySales: _todaySales, salesQuantities: _salesQuantities, pendingSales: _pendingSales, stockChecks: _stockChecks, attendance: _attendance, checklist: _checklist, pendingStockChecks: _pendingStockChecks, pendingAttendance: _pendingAttendance, pendingChecklist: _pendingChecklist, employees: _employees, schedules: _schedules, monthlyAttendance: _monthlyAttendance, monthlyChecklist: _monthlyChecklist, yesterdaySales: _yesterdaySales, exchangeRates: _exchangeRates, ...meta } = snapshot;
+  const { products: _products, inventories: _inventories, guides: _guides, todaySales: _todaySales, salesQuantities: _salesQuantities, pendingSales: _pendingSales, stockChecks: _stockChecks, attendance: _attendance, checklist: _checklist, pendingStockChecks: _pendingStockChecks, pendingAttendance: _pendingAttendance, pendingChecklist: _pendingChecklist, pendingRefunds: _pendingRefunds, pendingSaleEdits: _pendingSaleEdits, employees: _employees, schedules: _schedules, monthlyAttendance: _monthlyAttendance, monthlyChecklist: _monthlyChecklist, yesterdaySales: _yesterdaySales, exchangeRates: _exchangeRates, ...meta } = snapshot;
   await writeText(META_FILE, JSON.stringify(meta, null, 2));
   advance();
   await writeText('db.js', `// Shop PC database table manifest. JSON tables are loaded from this folder.\nwindow.ROYAL_SHOP_DB = ${JSON.stringify({ version: 1, tables: TABLE_FILES }, null, 2)};\n`);
@@ -353,6 +416,15 @@ export async function importFolderDatabase({ onProgress } = {}) {
     advance(1);
   }
   const fileMeta = await readJson(META_FILE);
+  const completedSaleEditTokens = new Set(
+    (await db.table('app_meta').get(COMPLETED_SALE_EDIT_TOKENS_KEY))?.value || []
+  );
+  const mergedSaleEdits = Array.isArray(tables.pendingSaleEdits)
+    ? mergeSaleEdits(
+      tables.pendingSaleEdits.filter((row) => !completedSaleEditTokens.has(row?.token)),
+      await readBrowserSaleEdits()
+    )
+    : null;
 
   // Import into IndexedDB
   if (tables.products && Array.isArray(tables.products)) {
@@ -446,6 +518,10 @@ export async function importFolderDatabase({ onProgress } = {}) {
     });
   }
 
+  if (mergedSaleEdits) {
+    await writeBrowserSaleEdits(mergedSaleEdits);
+  }
+
   if (tables.employees && Array.isArray(tables.employees)) {
     await setMeta('employees_cache', tables.employees);
   }
@@ -478,6 +554,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
     pendingAttendance: tables.pendingAttendance?.length || 0,
     pendingChecklist: tables.pendingChecklist?.length || 0,
     pendingRefunds: tables.pendingRefunds?.length || 0,
+    pendingSaleEdits: tables.pendingSaleEdits?.length || 0,
     employees: tables.employees?.length || 0,
     schedules: tables.schedules?.length || 0,
   };
@@ -500,5 +577,28 @@ export async function mirrorPendingTables() {
     await writer.write(JSON.stringify(rows, null, 2));
     await writer.close();
   }
+  const merged = mergeSaleEdits(await readSaleEditFile(folder), await readBrowserSaleEdits());
+  await writeSaleEditFile(folder, merged);
+  await writeBrowserSaleEdits(merged);
+  return true;
+}
+
+export async function removeMirroredSaleEdit(key, token) {
+  const folder = await permittedFolder({ mode: 'readwrite' });
+  if (!folder) return false;
+  const rows = await readSaleEditFile(folder);
+  await writeSaleEditFile(folder, rows.filter((row) => row.key !== key || row.token !== token));
+  return true;
+}
+
+export async function mirrorSaleEditChange(change, previousToken) {
+  const folder = await permittedFolder({ mode: 'readwrite' });
+  if (!folder) return false;
+  const rows = await readSaleEditFile(folder);
+  const existing = rows.find((row) => row.key === change.key);
+  if (existing && existing.token !== previousToken && existing.token !== change.token) {
+    throw new Error('PENDING_SALE_EDIT_CONFLICT');
+  }
+  await writeSaleEditFile(folder, [...rows.filter((row) => row.key !== change.key), change]);
   return true;
 }
