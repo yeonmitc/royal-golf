@@ -28,6 +28,7 @@ function isNetworkFailure(err) {
 }
 
 async function withOfflineFallback(runSupabase, runLocal) {
+  if (!isBrowserOnline()) return runLocal();
   try {
     return await runSupabase();
   } catch (e) {
@@ -35,6 +36,28 @@ async function withOfflineFallback(runSupabase, runLocal) {
       return runLocal();
     }
     throw e;
+  }
+}
+
+async function runOrQueueSaleEdit(kind, payload, runSupabase) {
+  const { queueSaleEdit } = await import('../offline/guideQueue');
+  if (!isBrowserOnline()) return queueSaleEdit(kind, payload);
+  try {
+    let effectivePayload = payload;
+    if (isOfflineLocalSaleId(payload?.saleId)) {
+      const { sbSelect } = await import('../../db/supabaseRest');
+      const rows = await sbSelect('sales', {
+        select: 'id,sale_group_id',
+        filters: [{ column: 'offline_sale_id', op: 'eq', value: payload.saleId }],
+        limit: 1,
+      });
+      if (!rows?.[0]) return queueSaleEdit(kind, payload);
+      effectivePayload = { ...payload, saleId: rows[0].id, saleGroupId: rows[0].sale_group_id };
+    }
+    return await runSupabase(effectivePayload);
+  } catch (error) {
+    if (isNetworkFailure(error)) return queueSaleEdit(kind, payload);
+    throw error;
   }
 }
 
@@ -143,20 +166,35 @@ async function mergeWithOfflineSales(serverResult, fromDate, toDate) {
 async function mergeWithPendingChanges(result, fromDate, toDate) {
   const merged = await mergeWithOfflineSales(result, fromDate, toDate);
   const { getUnsyncedOfflineRefunds } = await import('../offline/offlineDB');
-  const pendingRefunds = await getUnsyncedOfflineRefunds();
-  if (!pendingRefunds.length) return merged;
+  const { getPendingSaleEdits } = await import('../offline/guideQueue');
+  const [pendingRefunds, pendingEdits] = await Promise.all([getUnsyncedOfflineRefunds(), getPendingSaleEdits()]);
+  if (!pendingRefunds.length && !pendingEdits.length) return merged;
   const refundsBySaleId = new Map(pendingRefunds.map((refund) => [String(refund.sale_id), refund]));
   return {
     ...merged,
     rows: (merged?.rows || []).map((row) => {
       const refund = refundsBySaleId.get(String(row.saleId));
-      return refund ? {
+      let next = refund ? {
         ...row,
         isRefunded: true,
         refundedAt: refund.created_at,
         refundReason: refund.reason,
         _offlineRefundPending: true,
       } : row;
+      for (const edit of pendingEdits) {
+        const payload = edit.payload;
+        const applies = edit.kind === 'guide' && payload.scope !== 'item'
+          ? String(row.saleGroupId) === String(payload.saleGroupId)
+          : String(row.saleId) === String(payload.saleId);
+        if (!applies) continue;
+        if (edit.kind === 'guide') next = { ...next, guideId: payload.guideId || null,
+          localGuideName: payload.localGuideName || '', guideName: payload.guideName || '', _offlineEditPending: true };
+        if (edit.kind === 'gift') next = { ...next, freeGift: Boolean(payload.freeGift), _offlineEditPending: true };
+        if (edit.kind === 'time') next = { ...next, soldAt: payload.soldAt, _offlineEditPending: true };
+        if (edit.kind === 'color') next = { ...next, color: payload.color, _offlineEditPending: true };
+        if (edit.kind === 'price') next = { ...next, unitPricePhp: Number(payload.price), _offlineEditPending: true };
+      }
+      return next;
     }),
   };
 }
@@ -186,18 +224,26 @@ export async function processRefund(payload) {
   if (isOfflineLocalSaleId(saleId)) {
     const { removeOfflineSale, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
     const row = await getOfflineSaleByLocalId(saleId);
-    if (!row) throw new Error('SALE_NOT_FOUND');
-    if (row.sync_status === 'PENDING' || row.sync_status === 'FAILED') {
+    if (row && (row.sync_status === 'PENDING' || row.sync_status === 'FAILED')) {
       await removeOfflineSale(saleId);
       return { ok: true, _offlineCancelled: true };
     }
-    // Already synced to server — fall through to normal refund path below
+    // A sale with this local ID may already have synced. Resolve it before refunding.
   }
 
   // --- Server sale, and we are online → normal Supabase path ---
   if (isBrowserOnline()) {
     try {
-      return await supabase.processRefund(payload);
+      let effectivePayload = payload;
+      if (isOfflineLocalSaleId(saleId)) {
+        const { sbSelect } = await import('../../db/supabaseRest');
+        const rows = await sbSelect('sales', {
+          select: 'id', filters: [{ column: 'offline_sale_id', op: 'eq', value: saleId }], limit: 1,
+        });
+        if (rows?.[0]) effectivePayload = { ...payload, saleId: rows[0].id };
+        else effectivePayload = null;
+      }
+      if (effectivePayload) return await supabase.processRefund(effectivePayload);
     } catch (e) {
       if (!isNetworkFailure(e)) throw e;
       // Network failure → queue offline refund
@@ -297,9 +343,9 @@ export async function setSaleFreeGift(payload) {
   const saleId = payload?.saleId;
 
   if (isOfflineLocalSaleId(saleId)) {
-    const { updateOfflineSaleRow, getOfflineSaleByLocalId, getUnsyncedOfflineSales } = await import('../offline/offlineDB');
+    const { updateOfflineSaleRow, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
     const row = await getOfflineSaleByLocalId(saleId);
-    if (!row) throw new Error('SALE_NOT_FOUND');
+    if (!row) return runOrQueueSaleEdit('gift', payload, (effective) => supabase.setSaleFreeGift(effective));
     const isGift = Boolean(payload?.freeGift);
     const patch = { free_gift: isGift };
     if (isGift) {
@@ -313,20 +359,16 @@ export async function setSaleFreeGift(payload) {
     return { ok: true, saleId, freeGift: isGift, code: payload?.code, size: payload?.size, _offlineEdited: true };
   }
 
-  return withOfflineFallback(
-    () => supabase.setSaleFreeGift(payload),
-    () => local.setSaleFreeGift(payload)
-  );
+  return runOrQueueSaleEdit('gift', payload, (effective) => supabase.setSaleFreeGift(effective));
 }
 
 export async function setSaleGroupGuide(payload) {
   const saleId = payload?.saleId;
-  const saleGroupId = payload?.saleGroupId;
 
   // --- Offline-local sale row(s) → edit guide snapshot in-place ---
-  const hasOfflineId = isOfflineLocalSaleId(saleId) || isOfflineLocalSaleId(saleGroupId);
+  const hasOfflineId = isOfflineLocalSaleId(saleId);
   if (hasOfflineId) {
-    const { updateOfflineSaleRow, updateOfflineSalesByGroup, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
+    const { updateOfflineSaleRow, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
     const scope = String(payload?.scope || 'group').toLowerCase();
     const guideId = payload?.guideId || null;
     const localGuideName = String(payload?.localGuideName || '').trim();
@@ -338,16 +380,14 @@ export async function setSaleGroupGuide(payload) {
 
     // Collect rows to update
     let rows = [];
-    if (scope === 'item' && isOfflineLocalSaleId(saleId)) {
+    if (scope === 'item') {
       const row = await getOfflineSaleByLocalId(saleId);
-      if (!row) throw new Error('SALE_NOT_FOUND');
+      if (!row) return runOrQueueSaleEdit('guide', payload, (effective) => supabase.setSaleGroupGuide(effective));
       rows = [row];
     } else {
       // group scope: all rows with same offline_group_id
-      const gid = isOfflineLocalSaleId(saleId)
-        ? (await getOfflineSaleByLocalId(saleId))?.offline_group_id
-        : saleGroupId;
-      if (!gid) throw new Error('INVALID_SALE_GROUP_ID');
+      const gid = (await getOfflineSaleByLocalId(saleId))?.offline_group_id;
+      if (!gid) return runOrQueueSaleEdit('guide', payload, (effective) => supabase.setSaleGroupGuide(effective));
       const { default: db } = await import('../../db/dexieClient');
       const groupRows = await db
         .table('offline_sales')
@@ -357,23 +397,23 @@ export async function setSaleGroupGuide(payload) {
       rows = groupRows || [];
     }
 
-    if (rows.length === 0) throw new Error('SALE_NOT_FOUND');
+    if (rows.length === 0) return runOrQueueSaleEdit('guide', payload, (effective) => supabase.setSaleGroupGuide(effective));
 
     // Update guide snapshot on each row + recalculate price based on guide discount
     for (const r of rows) {
       const base = Number(r.list_price ?? r.price ?? 0) || 0;
       let newPrice = base;
 
-      if (!Boolean(r.free_gift) && base > 1000) {
+      if (!r.free_gift && base > 1000) {
         if (isPeter) newPrice = Math.ceil((base * 0.8) / 100) * 100;
         else if ((isMrMoon || isKakaoFriend) && base > 1000) newPrice = Math.ceil((base * 0.9) / 100) * 100;
-        if (isNowtravel && base > 1000) newPrice = Math.ceil((base * 0.85) / 100) * 100;
+        if (isNowtravel) newPrice = Math.ceil((base * 0.85) / 100) * 100;
       }
 
       const patch = {
         guide_id: guideId || null,
         local_guide_name_snapshot: guideId ? '' : (localGuideName || ''),
-        guide_name_snapshot: '',
+        guide_name_snapshot: String(payload?.guideName || '').trim(),
         guide_rate_snapshot: 0,
         guide_commission_snapshot: 0,
         is_mr_moon_snapshot: isMrMoon,
@@ -388,49 +428,41 @@ export async function setSaleGroupGuide(payload) {
     return { ok: true, _offlineEdited: true };
   }
 
-  // --- Normal online path ---
-  return supabase.setSaleGroupGuide(payload);
+  // Server sales can still be edited while offline; send the saved change on reconnect.
+  return runOrQueueSaleEdit('guide', payload, (effective) => supabase.setSaleGroupGuide(effective));
 }
 
 export async function setSaleTime(payload) {
   const saleId = payload?.saleId;
-  const saleGroupId = payload?.saleGroupId;
 
   if (isOfflineLocalSaleId(saleId)) {
-    const { updateOfflineSaleRow } = await import('../offline/offlineDB');
-    await updateOfflineSaleRow(saleId, { sold_at: String(payload?.soldAt || '').trim() });
-    return { ok: true, _offlineEdited: true };
+    const { updateOfflineSaleRow, updateOfflineSalesByGroup, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
+    if (await getOfflineSaleByLocalId(saleId)) {
+      const patch = { sold_at: String(payload?.soldAt || '').trim() };
+      if (payload?.saleGroupId) await updateOfflineSalesByGroup(payload.saleGroupId, patch);
+      else await updateOfflineSaleRow(saleId, patch);
+      return { ok: true, _offlineEdited: true };
+    }
   }
-  if (isOfflineLocalSaleId(saleGroupId)) {
-    const { updateOfflineSalesByGroup } = await import('../offline/offlineDB');
-    await updateOfflineSalesByGroup(saleGroupId, { sold_at: String(payload?.soldAt || '').trim() });
-    return { ok: true, _offlineEdited: true };
-  }
-
-  return withOfflineFallback(
-    () => supabase.setSaleTime(payload),
-    () => local.setSaleTime(payload)
-  );
+  return runOrQueueSaleEdit('time', payload, (effective) => supabase.setSaleTime(effective));
 }
 
 export async function updateSaleItemColor(payload) {
   const saleId = payload?.saleId;
 
   if (isOfflineLocalSaleId(saleId)) {
-    const { updateOfflineSaleRow } = await import('../offline/offlineDB');
-    await updateOfflineSaleRow(saleId, { color: String(payload?.color || '').trim() });
-    return { ok: true, _offlineEdited: true };
+    const { updateOfflineSaleRow, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
+    if (await getOfflineSaleByLocalId(saleId)) {
+      await updateOfflineSaleRow(saleId, { color: String(payload?.color || '').trim() });
+      return { ok: true, _offlineEdited: true };
+    }
   }
 
-  return withOfflineFallback(
-    () => supabase.updateSaleItemColor(payload),
-    () => local.updateSaleItemColor(payload)
-  );
+  return runOrQueueSaleEdit('color', payload, (effective) => supabase.updateSaleItemColor(effective));
 }
 
 export async function updateSalePrice(payload) {
   const saleId = payload?.saleId;
-  const saleGroupId = payload?.saleGroupId;
 
   if (isOfflineLocalSaleId(saleId)) {
     const { updateOfflineSaleRow, getOfflineSaleByLocalId } = await import('../offline/offlineDB');
@@ -438,7 +470,7 @@ export async function updateSalePrice(payload) {
     const markExchanged = Boolean(payload?.markExchanged);
     if (!Number.isFinite(p) || (p < 0 && !markExchanged)) throw new Error('INVALID_PRICE');
     const row = await getOfflineSaleByLocalId(saleId);
-    if (!row) throw new Error('SALE_NOT_FOUND');
+    if (!row) return runOrQueueSaleEdit('price', payload, (effective) => supabase.updateSalePrice(effective));
     const base = Number(row.list_price ?? row.price ?? 0) || 0;
     const patch = {
       price: p,
@@ -449,8 +481,5 @@ export async function updateSalePrice(payload) {
     return { ok: true, _offlineEdited: true };
   }
 
-  return withOfflineFallback(
-    () => supabase.updateSalePrice(payload),
-    () => local.updateSalePrice(payload)
-  );
+  return runOrQueueSaleEdit('price', payload, (effective) => supabase.updateSalePrice(effective));
 }

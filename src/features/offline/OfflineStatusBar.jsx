@@ -22,6 +22,9 @@ import {
 import { checkSupabaseConnection } from '../../db/supabaseRest';
 import queryClient from '../../providers/queryClient';
 import { setBackendReachable } from './networkUtils';
+import { getPendingSaleEdits, syncPendingSaleEdits } from './guideQueue';
+import { countUnsyncedOfflineRefunds } from './refundQueue';
+import { syncOfflineRefundsToServer } from './syncRefunds';
 
 const STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const STALE_WARN_MS = 12 * 60 * 60 * 1000; // 12 hours (offline warning threshold)
@@ -52,10 +55,23 @@ function salesSyncFailureReason(result) {
   return 'The server could not save an offline sale.';
 }
 
+function queuedChangeFailureReason(result) {
+  const details = [result?.error, ...(result?.errors || []).map((item) => item.error || item)]
+    .filter(Boolean).join(' ').toLowerCase();
+  if (/sale_not_synced/.test(details)) return 'The sale has not synced to the server yet.';
+  if (/network|fetch|abort|timeout|offline|unreachable/.test(details)) return 'The server connection was interrupted.';
+  if (/permission|unauthorized|forbidden|jwt|401|403/.test(details)) return 'Server access was denied.';
+  if (/stock|inventory|p0001/.test(details)) return 'There is not enough stock.';
+  if (/sale_not_found/.test(details)) return 'The sale could not be found on the server.';
+  return 'The server could not save this change.';
+}
+
 export default function OfflineStatusBar() {
   const { showToast, showToastTyped } = useToast();
   const [online, setOnline] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [pendingEdits, setPendingEdits] = useState(0);
+  const [pendingRefunds, setPendingRefunds] = useState(0);
   const [pendingChecks, setPendingChecks] = useState(0);
   const [pendingAttendance, setPendingAttendance] = useState(0);
   const [pendingChecklist, setPendingChecklist] = useState(0);
@@ -71,14 +87,18 @@ export default function OfflineStatusBar() {
 
   const refreshCounts = useCallback(async () => {
     try {
-      const [n, checks, status, att, chk] = await Promise.all([
+      const [n, checks, status, att, chk, edits, refunds] = await Promise.all([
         countPendingOfflineSales(),
         countUnsyncedStockChecks(),
         getProductsSyncStatus(),
         countUnsyncedOfflineAttendance(),
         countUnsyncedOfflineChecklist(),
+        getPendingSaleEdits(),
+        countUnsyncedOfflineRefunds(),
       ]);
       setPendingCount(Number(n || 0));
+      setPendingEdits(edits.length);
+      setPendingRefunds(Number(refunds || 0));
       setPendingChecks(Number(checks || 0));
       setPendingAttendance(Number(att || 0));
       setPendingChecklist(Number(chk || 0));
@@ -94,7 +114,11 @@ export default function OfflineStatusBar() {
   useEffect(() => {
     refreshCounts();
     const t = setInterval(refreshCounts, 15 * 1000);
-    return () => clearInterval(t);
+    window.addEventListener('offline-sale-edit-queue-updated', refreshCounts);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('offline-sale-edit-queue-updated', refreshCounts);
+    };
   }, [refreshCounts]);
 
   // Start background 24-hour sync (once)
@@ -165,7 +189,7 @@ export default function OfflineStatusBar() {
   // Mobile browsers may miss the online event or fire it before the server responds.
   // Retry reachability only while local changes are waiting to be sent.
   useEffect(() => {
-    if (online || pendingCount + pendingChecks + pendingAttendance + pendingChecklist === 0) return;
+    if (online || pendingCount + pendingEdits + pendingRefunds + pendingChecks + pendingAttendance + pendingChecklist === 0) return;
     const retryConnection = async () => {
       if (navigator.onLine === false) return;
       try {
@@ -185,7 +209,7 @@ export default function OfflineStatusBar() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [online, pendingCount, pendingChecks, pendingAttendance, pendingChecklist]);
+  }, [online, pendingCount, pendingEdits, pendingRefunds, pendingChecks, pendingAttendance, pendingChecklist]);
 
   useEffect(() => {
     if (!online) { wasOnline.current = false; return; }
@@ -200,6 +224,17 @@ export default function OfflineStatusBar() {
             code: 'OFFLINE_SYNC_FAILED',
             message: `Auto sync failed${failed ? ` for ${failed} sale(s)` : ''}. ${salesSyncFailureReason(results.sales)} Use Sync to retry.`,
           });
+        }
+        if (results?.saleEdits?.failed > 0 || results?.saleEdits?.error) {
+          showToastTyped({
+            type: 'error',
+            code: 'SALE_UPDATE_FAILED',
+            message: `Offline sale changes could not sync. ${queuedChangeFailureReason(results.saleEdits)} Use Sync to retry.`,
+          });
+        }
+        if (results?.refunds?.failed > 0 || results?.refunds?.error) {
+          showToastTyped({ type: 'error', code: 'OFFLINE_REFUND_SYNC_FAILED',
+            message: `Offline refund could not sync. ${queuedChangeFailureReason(results.refunds)} Use Sync to retry.` });
         }
       })
       .catch((error) => {
@@ -306,6 +341,43 @@ export default function OfflineStatusBar() {
         message: errInfo.message,
         rawCode: errInfo.rawCode,
       });
+    } finally {
+      await refreshCounts();
+      setSyncingSales(false);
+    }
+  };
+
+  const handleSyncEdits = async () => {
+    if (!online || syncingSales) return;
+    setSyncingSales(true);
+    try {
+      const result = await syncPendingSaleEdits();
+      if (result.failed) {
+        showToastTyped({ type: 'error', code: 'SALE_UPDATE_FAILED', message: `${result.failed} sale change(s) could not sync. ${queuedChangeFailureReason(result)} Try Sync again.` });
+      } else {
+        showToast('Sale changes synced.');
+      }
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+    } catch {
+      showToastTyped({ type: 'error', code: 'SALE_UPDATE_FAILED', message: 'Sale changes could not sync. Try Sync again.' });
+    } finally {
+      await refreshCounts();
+      setSyncingSales(false);
+    }
+  };
+
+  const handleSyncRefunds = async () => {
+    if (!online || syncingSales) return;
+    setSyncingSales(true);
+    try {
+      const result = await syncOfflineRefundsToServer();
+      if (result.failed) showToastTyped({ type: 'error', code: 'OFFLINE_REFUND_SYNC_FAILED',
+        message: `${result.failed} refund(s) could not sync. ${queuedChangeFailureReason(result)} Try Sync again.` });
+      else showToast('Refunds synced.');
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+    } catch {
+      showToastTyped({ type: 'error', code: 'OFFLINE_REFUND_SYNC_FAILED',
+        message: 'Refunds could not sync. Try Sync again.' });
     } finally {
       await refreshCounts();
       setSyncingSales(false);
@@ -488,6 +560,20 @@ export default function OfflineStatusBar() {
           {syncingSales
             ? 'Syncing...'
             : `Sync ${pendingCount} Sale${pendingCount === 1 ? '' : 's'}`}
+        </button>
+      )}
+
+      {pendingEdits > 0 && (
+        <button type="button" onClick={handleSyncEdits} disabled={!online || syncingSales}
+          style={{ padding: '4px 12px', borderRadius: 999, border: '1px solid #f59e0b', background: '#3a2a10', color: '#fcd34d', fontSize: 12, fontWeight: 700 }}>
+          {syncingSales ? 'Syncing...' : `Sync ${pendingEdits} Change${pendingEdits === 1 ? '' : 's'}`}
+        </button>
+      )}
+
+      {pendingRefunds > 0 && (
+        <button type="button" onClick={handleSyncRefunds} disabled={!online || syncingSales}
+          style={{ padding: '4px 12px', borderRadius: 999, border: '1px solid #f59e0b', background: '#3a2a10', color: '#fcd34d', fontSize: 12, fontWeight: 700 }}>
+          {syncingSales ? 'Syncing...' : `Sync ${pendingRefunds} Refund${pendingRefunds === 1 ? '' : 's'}`}
         </button>
       )}
 

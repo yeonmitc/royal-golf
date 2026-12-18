@@ -25,5 +25,9 @@ async function syncAllQueues({ onInfo } = {}) {
     results.checklist = await syncOfflineChecklistToServer({ onInfo });
   } catch (e) { results.checklist = { error: String(e?.message || e) }; }
   try { results.refunds = await syncOfflineRefundsToServer({ onInfo }); } catch (e) { results.refunds = { error: String(e?.message || e) }; }
+  try {
+    const { syncPendingSaleEdits } = await import('./guideQueue');
+    results.saleEdits = await syncPendingSaleEdits();
+  } catch (e) { results.saleEdits = { error: String(e?.message || e) }; }
   return results;
 }

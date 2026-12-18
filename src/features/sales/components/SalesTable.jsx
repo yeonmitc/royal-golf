@@ -322,7 +322,7 @@ export default function SalesTable({
     }
     const iso = `${d}T${t}:00`;
     try {
-      await setSaleTime({
+      const result = await setSaleTime({
         saleGroupId: timeTarget.saleGroupId || null,
         saleId: timeTarget.saleId,
         soldAt: iso,
@@ -331,7 +331,7 @@ export default function SalesTable({
       setTimeTarget(null);
       setTimeDate('');
       setTimeClock('');
-      showToast('판매 시간이 수정되었습니다.');
+      showToast(result?._offlineQueued ? '판매 시간 변경을 기기에 저장했습니다. 온라인에서 동기화됩니다.' : '판매 시간이 수정되었습니다.');
     } catch (e) {
       console.error(e);
       setTimeError('시간 수정에 실패했습니다.');
@@ -1087,12 +1087,14 @@ export default function SalesTable({
                   saleGroupId: guideTargetGroup,
                   saleId: guideTargetSaleId,
                   ...guidePayload,
+                  guideName,
                   guideRate: 0.1,
                   scope,
-                }).then(async () => {
+                }).then(async (result) => {
                   await queryClient.invalidateQueries({ queryKey: ['sales'] });
                   if (targetRow) updateOptimisticRows(targetRow, {}, scope, true);
-                  showToast(guideOnlyThisItem ? 'Guide updated for this item only.' : 'Guide commission applied.');
+                  showToast(result?._offlineQueued ? 'Guide change saved on this device. It will sync when online.'
+                    : guideOnlyThisItem ? 'Guide updated for this item only.' : 'Guide commission applied.');
                 }).catch((e) => {
                   if (targetRow) updateOptimisticRows(targetRow, {}, scope, true);
                   if (String(e?.message || e) === 'ADMIN_REQUIRED') {
@@ -1232,13 +1234,13 @@ export default function SalesTable({
         onSave={async (newColor) => {
           if (!colorEditTarget) return;
           try {
-            await updateColor({
+            const result = await updateColor({
               saleId: colorEditTarget.saleId,
               code: colorEditTarget.code,
               size: colorEditTarget.size,
               color: newColor,
             });
-            showToast('Color updated.');
+            showToast(result?._offlineQueued ? 'Color change saved on this device. It will sync when online.' : 'Color updated.');
           } catch (e) {
             console.error(e);
             showToastTyped(

@@ -134,6 +134,8 @@ export function useSetSaleFreeGiftMutation() {
   return useMutation({
     mutationKey: ['sales', 'setSaleFreeGift'],
     mutationFn: setSaleFreeGift,
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['unsettledSales'] });
@@ -162,6 +164,8 @@ export function useSetSaleTimeMutation() {
   return useMutation({
     mutationKey: ['sales', 'setSaleTime'],
     mutationFn: (payload) => setSaleTime(payload),
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales', 'historyFlat'] });
@@ -176,6 +180,8 @@ export function useUpdateSalePriceMutation() {
   return useMutation({
     mutationKey: ['sales', 'updateSalePrice'],
     mutationFn: (payload) => import('./salesApiClient').then((m) => m.updateSalePrice(payload)),
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales', 'historyFlat'] });
@@ -190,6 +196,8 @@ export function useUpdateSaleItemColorMutation() {
   return useMutation({
     mutationKey: ['sales', 'updateItemColor'],
     mutationFn: (payload) => import('./salesApiClient').then((m) => m.updateSaleItemColor(payload)),
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales', 'historyFlat'] });
       queryClient.invalidateQueries({ queryKey: ['sales', 'list'] });

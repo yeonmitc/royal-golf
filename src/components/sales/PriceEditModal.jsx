@@ -47,13 +47,14 @@ export default function PriceEditModal({ open, onClose, saleItem, mode = 'edit' 
     try {
       // Use saleId (raw ID) if available, otherwise fallback to id (but id might be composite in SalesTable)
       const sid = saleItem.saleId || saleItem.id;
-      await updatePrice({
+      const result = await updatePrice({
         saleId: sid,
         price: p,
         markExchanged: mode === 'exchange',
       });
       onClose?.();
-      showToast(mode === 'exchange' ? 'Exchange saved.' : 'Price updated.');
+      showToast(result?._offlineQueued ? 'Sale change saved on this device. It will sync when online.'
+        : mode === 'exchange' ? 'Exchange saved.' : 'Price updated.');
     } catch (e) {
       console.error(e);
       showToastTyped(normalizeAppError(e, { code: 'SALE_UPDATE_FAILED', fallbackMessage: 'Price update failed.' }));
