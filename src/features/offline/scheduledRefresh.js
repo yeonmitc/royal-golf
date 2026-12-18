@@ -6,7 +6,7 @@ let _scheduledRefreshInFlight = null;
 
 function getLastScheduledTimeMs() {
   const now = new Date();
-  const scheduled = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime();
+  const scheduled = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8).getTime();
   return Date.now() >= scheduled ? scheduled : 0;
 }
 
