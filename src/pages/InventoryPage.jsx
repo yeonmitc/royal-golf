@@ -9,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import ProductListTable from '../features/products/components/ProductListTable';
 import ProductLookup from '../features/products/components/ProductLookup';
 import { useProductInventoryList } from '../features/products/productHooks';
+import { getProductInventoryList } from '../features/products/productApi';
 import { readStalePhotoData, STALE_PHOTO_CODES_UPDATED_EVENT } from '../features/products/stalePhotoCodes';
 import { getSalesQuantitiesAllTime, getSalesQuantitiesForLastSixMonths } from '../features/products/leastSoldProducts';
 import { useAdminStore } from '../store/adminStore';
@@ -51,7 +52,12 @@ export default function InventoryPage() {
   const [recentSoldQuantities, setRecentSoldQuantities] = useState(null);
   const [photoCheck, setPhotoCheck] = useState(readStalePhotoData);
   const stalePhotoCodes = useMemo(() => new Set(photoCheck.records.map((record) => record.code)), [photoCheck]);
-  const { data: allProducts = [], isLoading, isError, error } = useProductInventoryList();
+  const { data: allProducts = [], isLoading, isError, error } = useProductInventoryList({
+    queryKey: ['inventory', 'withProducts', 'server'],
+    queryFn: () => getProductInventoryList({ preferServer: true }),
+    staleTime: 3 * 60 * 1000,
+    refetchOnMount: true,
+  });
 
   const isAdmin = useAdminStore((s) => s.isAuthorized());
   const openLoginModal = useAdminStore((s) => s.openLoginModal);

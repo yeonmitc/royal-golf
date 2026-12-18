@@ -439,13 +439,16 @@ export async function getProductWithInventory(code) {
  * 전체 상품 목록 + 각 상품의 사이즈별 재고/합계
  * - ProductListTable 용
  */
-export async function getProductInventoryList() {
-  const { readFileDatabase } = await import('../offline/fileDatabase');
-  const desktopSnapshot = await readFileDatabase().catch(() => null);
-  if (desktopSnapshot?.products) return buildOfflineInventoryList();
-  const localProducts = await getAllCachedProducts();
-  if (localProducts.length > 0) return buildOfflineInventoryList();
-  if (!isBrowserOnline()) return [];
+export async function getProductInventoryList({ preferServer = false } = {}) {
+  if (!preferServer || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    const { readFileDatabase } = await import('../offline/fileDatabase');
+    const desktopSnapshot = await readFileDatabase().catch(() => null);
+    if (desktopSnapshot?.products) return buildOfflineInventoryList();
+    const localProducts = await getAllCachedProducts();
+    if (localProducts.length > 0) return buildOfflineInventoryList();
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return [];
+  if (!preferServer && !isBrowserOnline()) return [];
   try {
     const [productsRaw, inventoriesRaw, errorStocksRaw] = await Promise.all([
       sbSelect('products', {

@@ -2,17 +2,10 @@ import { useEffect, useState } from 'react';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
 import Button from '../common/Button';
-import { useProcessRefundMutation } from '../../features/sales/salesHooks';
-import { useToast } from '../../context/ToastContext';
-import { normalizeAppError } from '../../utils/errorHandler';
 
-export default function RefundModal({ open, onClose, saleItem }) {
+export default function RefundModal({ open, onClose, onSubmit, saleItem }) {
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
-  const { showToast, showToastTyped } = useToast();
-  
-  const { mutateAsync: processRefund, isPending } = useProcessRefundMutation();
-
   useEffect(() => {
     if (!open) return;
     setReason('');
@@ -26,7 +19,7 @@ export default function RefundModal({ open, onClose, saleItem }) {
     Number(saleItem.discountUnitPricePhp ?? (saleItem.unitPricePhp ?? 0)) || 0;
   const amount = qty * unit;
 
-  async function handleSubmit() {
+  function handleSubmit() {
     setErr('');
     const v = String(reason || '').trim();
     if (!v) {
@@ -38,36 +31,22 @@ export default function RefundModal({ open, onClose, saleItem }) {
       return;
     }
 
-    try {
-      await processRefund({
-        saleId: saleItem.saleId,
-        code: saleItem.code,
-        size: saleItem.size ?? saleItem.sizeDisplay,
-        qty,
-        reason: v,
-      });
-      onClose?.();
-      showToast('Refund processed.');
-    } catch (e) {
-      console.error('Refund failed:', e);
-      setErr('Refund failed: ' + (e.message || 'Unknown error'));
-      showToastTyped(normalizeAppError(e, { code: 'REFUND_FAILED', fallbackMessage: 'Refund could not be processed.' }));
-    }
+    onSubmit?.(saleItem, v);
   }
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Process Refund"
+      title="Refund"
       size="content"
       footer={
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
           <Button variant="outline" onClick={onClose} style={{ width: 100 }}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={handleSubmit} disabled={isPending} style={{ width: 120 }}>
-            {isPending ? 'Processing...' : 'Submit'}
+          <Button variant="primary" onClick={handleSubmit} style={{ width: 120 }}>
+            Refund
           </Button>
         </div>
       }

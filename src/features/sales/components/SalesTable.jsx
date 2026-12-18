@@ -1,5 +1,5 @@
 // src/features/sales/components/SalesTable.jsx
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../../../components/common/Button';
 import DataTable from '../../../components/common/DataTable';
@@ -21,13 +21,16 @@ import {
   isSpecialLocalGuideName,
   KAKAO_FRIEND_ID,
   LOCAL_GUIDE_ID,
+  MR_MOON_CASH_DISCOUNT_ID,
   NOWTRAVEL_ID,
+  PETER_CASH_DISCOUNT_ID,
   resolveGuideSelectValue,
 } from '../../guides/guideSelectOptions';
 import { useAdminStore } from '../../../store/adminStore';
 import { formatRentalName, getRentalMetaForRow, RENTAL_CODE } from '../../../utils/rentalMeta';
 import { getGuides } from '../../guides/guideApi';
 import {
+  useProcessRefundMutation,
   useSetSaleGroupGuideMutation,
   useSetSaleTimeMutation,
   useUpdateSaleItemColorMutation,
@@ -42,6 +45,7 @@ export default function SalesTable({
   productThumbnails,
 }) {
   const { showToast, showToastTyped } = useToast();
+  const queryClient = useQueryClient();
   const isAdmin = useAdminStore((s) => s.isAuthorized());
   const openLoginModal = useAdminStore((s) => s.openLoginModal);
   const [refundOpen, setRefundOpen] = useState(false);
@@ -71,17 +75,21 @@ export default function SalesTable({
   const [rentalContactOpen, setRentalContactOpen] = useState(false);
   const [rentalContact, setRentalContact] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [optimisticOverrides, setOptimisticOverrides] = useState({});
   const { data: guides = [] } = useQuery({
     queryKey: ['guides', 'active'],
     queryFn: getGuides,
     networkMode: 'always',
     staleTime: Infinity,
   });
-  const { mutateAsync: setGroupGuide, isPending: settingGuide } = useSetSaleGroupGuideMutation();
+  const { mutateAsync: setGroupGuide } = useSetSaleGroupGuideMutation();
+  const { mutateAsync: processRefund } = useProcessRefundMutation();
   const { mutateAsync: updateColor } = useUpdateSaleItemColorMutation();
   const { mutateAsync: setSaleTime, isPending: savingTime } = useSetSaleTimeMutation();
   const autoEllaTriedRef = useRef(new Set());
   const autoEllaRunningRef = useRef(false);
+  const pendingRefundIdsRef = useRef(new Set());
+  const pendingGuideKeysRef = useRef(new Set());
 
   function isEllaPriorityCode(code) {
     const normalized = String(code || '')
@@ -95,6 +103,54 @@ export default function SalesTable({
   }
 
   const visibleRows = useMemo(() => (Array.isArray(rows) ? rows : []), [rows]);
+  const displayRows = useMemo(() => visibleRows.map((row) => ({
+    ...row,
+    ...(optimisticOverrides[`group:${row.saleGroupId}`] || {}),
+    ...(optimisticOverrides[`sale:${row.saleId}`] || {}),
+  })), [optimisticOverrides, visibleRows]);
+
+  function updateOptimisticRows(row, patch, scope = 'item', rollback = false) {
+    const keys = scope === 'group' && row?.saleGroupId
+      ? [`group:${row.saleGroupId}`]
+      : [`sale:${row?.saleId}`];
+    setOptimisticOverrides((previous) => {
+      const next = { ...previous };
+      for (const key of keys) {
+        if (rollback) delete next[key];
+        else next[key] = { ...(next[key] || {}), ...patch };
+      }
+      return next;
+    });
+  }
+
+  function handleOptimisticRefund(row, reason) {
+    const saleKey = String(row.saleId);
+    if (pendingRefundIdsRef.current.has(saleKey)) return;
+    pendingRefundIdsRef.current.add(saleKey);
+    updateOptimisticRows(row, { isRefunded: true, refundedAt: new Date().toISOString(), refundReason: reason });
+    setRefundOpen(false);
+    setRefundTarget(null);
+    void (async () => {
+      try {
+        const result = await processRefund({
+          saleId: row.saleId,
+          code: row.code,
+          size: row.size ?? row.sizeDisplay,
+          qty: row.qty,
+          reason,
+        });
+        await queryClient.invalidateQueries({ queryKey: ['sales'] });
+        updateOptimisticRows(row, {}, 'item', true);
+        showToast(result?._offlineQueued ? 'Refund saved on this device. It will sync when online.' : 'Refund processed.');
+      } catch (e) {
+        updateOptimisticRows(row, {}, 'item', true);
+        console.error('Refund failed:', e);
+        showToastTyped(normalizeAppError(e, { code: 'REFUND_FAILED', fallbackMessage: 'Refund could not be processed.' }));
+      } finally {
+        pendingRefundIdsRef.current.delete(saleKey);
+      }
+    })();
+  }
 
   const mrMoonGuideIds = new Set(
     (guides || [])
@@ -184,7 +240,7 @@ export default function SalesTable({
       .finally(() => {
         autoEllaRunningRef.current = false;
       });
-  }, [ellaGuideId, isAdmin, setGroupGuide, showToast, visibleRows]);
+  }, [ellaGuideId, isAdmin, setGroupGuide, showToastTyped, visibleRows]);
 
   function resetGuideEditorState() {
     setGuideOpen(false);
@@ -219,11 +275,11 @@ export default function SalesTable({
     );
   }
 
-  if (visibleRows.length === 0) {
+  if (displayRows.length === 0) {
     return <div className="p-4 text-sm text-gray-500">No results found.</div>;
   }
 
-  const { totalQty, totalPrice, totalCommission } = visibleRows.reduce(
+  const { totalQty, totalPrice, totalCommission } = displayRows.reduce(
     (acc, row) => {
       const isRefunded = Boolean(row?.isRefunded) || Boolean(row?.refundedAt);
       const original = Number(row.unitPricePhp || 0);
@@ -289,7 +345,7 @@ export default function SalesTable({
   }
 
   const rentalSeqMap = new Map();
-  const tableRows = visibleRows.map((row, index) => {
+  const tableRows = displayRows.map((row, index) => {
     const isRefunded = Boolean(row?.isRefunded) || Boolean(row?.refundedAt);
     const original = Number(row.unitPricePhp || 0);
     const discounted = row.discountUnitPricePhp != null ? Number(row.discountUnitPricePhp) : null;
@@ -498,8 +554,8 @@ export default function SalesTable({
             onClick={(e) => {
               e.stopPropagation();
               const groupItems = row.saleGroupId
-                ? visibleRows.filter((r) => r.saleGroupId === row.saleGroupId)
-                : visibleRows.filter((r) => r.soldAt === row.soldAt && r.guideId === row.guideId);
+                ? displayRows.filter((r) => r.saleGroupId === row.saleGroupId)
+                : displayRows.filter((r) => r.soldAt === row.soldAt && r.guideId === row.guideId);
 
               const items = groupItems.map((r) => {
                 const rIsRefunded = Boolean(r?.isRefunded) || Boolean(r?.refundedAt);
@@ -848,6 +904,7 @@ export default function SalesTable({
       <RefundModal
         open={refundOpen}
         saleItem={refundTarget}
+        onSubmit={handleOptimisticRefund}
         onClose={() => {
           setRefundOpen(false);
           setRefundTarget(null);
@@ -986,7 +1043,7 @@ export default function SalesTable({
             </Button>
             <Button
               variant="primary"
-              onClick={async () => {
+              onClick={() => {
                 if (!guideTargetGroup) return;
                 if (!isAdmin) {
                   openLoginModal();
@@ -1006,38 +1063,53 @@ export default function SalesTable({
                   selectedGuide,
                   localGuideName: selectedLocalGuideName,
                 });
-                try {
-                  await setGroupGuide({
-                    saleGroupId: guideTargetGroup,
-                    saleId: guideTargetSaleId,
-                    ...guidePayload,
-                    guideRate: 0.1,
-                    scope: guideOnlyThisItem ? 'item' : 'group',
-                  });
-                  resetGuideEditorState();
-                  showToast(
-                    guideOnlyThisItem
-                      ? 'Guide updated for this item only.'
-                      : 'Guide commission applied.'
-                  );
-                } catch (e) {
-                  const msg = String(e?.message || e);
-                  if (msg === 'ADMIN_REQUIRED') {
+                const targetRow = displayRows.find((row) => String(row.saleId) === String(guideTargetSaleId))
+                  || displayRows.find((row) => String(row.saleGroupId) === String(guideTargetGroup));
+                const guideName = guidePayload.guideId ? (guideNameById.get(String(guidePayload.guideId)) || '') : '';
+                const localName = String(guidePayload.localGuideName || '').trim();
+                const patch = {
+                  guideId: guidePayload.guideId,
+                  localGuideName: localName,
+                  guideName,
+                  isMrMoon: localName === MR_MOON_CASH_DISCOUNT_ID,
+                  isPeter: localName === PETER_CASH_DISCOUNT_ID,
+                  isKakaoFriend: Boolean(guidePayload.isKakaoFriend),
+                  isNowtravel: localName === NOWTRAVEL_ID,
+                  isElla: guideName.toLowerCase().includes('ella'),
+                };
+                const scope = guideOnlyThisItem ? 'item' : 'group';
+                const guideKey = scope === 'item' ? `sale:${guideTargetSaleId}` : `group:${guideTargetGroup}`;
+                if (pendingGuideKeysRef.current.has(guideKey)) return;
+                pendingGuideKeysRef.current.add(guideKey);
+                if (targetRow) updateOptimisticRows(targetRow, patch, scope);
+                resetGuideEditorState();
+                void setGroupGuide({
+                  saleGroupId: guideTargetGroup,
+                  saleId: guideTargetSaleId,
+                  ...guidePayload,
+                  guideRate: 0.1,
+                  scope,
+                }).then(async () => {
+                  await queryClient.invalidateQueries({ queryKey: ['sales'] });
+                  if (targetRow) updateOptimisticRows(targetRow, {}, scope, true);
+                  showToast(guideOnlyThisItem ? 'Guide updated for this item only.' : 'Guide commission applied.');
+                }).catch((e) => {
+                  if (targetRow) updateOptimisticRows(targetRow, {}, scope, true);
+                  if (String(e?.message || e) === 'ADMIN_REQUIRED') {
                     openLoginModal();
                     showToast('Admin required.');
                     return;
                   }
-                  showToastTyped(
-                    normalizeAppError(e, {
-                      code: 'SALE_UPDATE_FAILED',
-                      fallbackMessage: 'Failed to set guide.',
-                    })
-                  );
-                }
+                  showToastTyped(normalizeAppError(e, {
+                    code: 'SALE_UPDATE_FAILED',
+                    fallbackMessage: 'Failed to set guide.',
+                  }));
+                }).finally(() => {
+                  pendingGuideKeysRef.current.delete(guideKey);
+                });
               }}
-              disabled={settingGuide}
             >
-              {settingGuide ? 'Saving...' : 'Apply'}
+              Apply
             </Button>
           </div>
         }

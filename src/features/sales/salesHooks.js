@@ -35,9 +35,8 @@ export function useSalesHistoryFiltered({ fromDate, toDate, query }) {
     ],
     queryFn: () => getSalesHistoryFilteredResult({ fromDate, toDate, query }),
     networkMode: 'always', // IndexedDB history must load while offline.
-    // Avoid repeating the same history request during immediate remount/focus.
-    // Checkout and sale mutations invalidate this query when data changes.
-    staleTime: 15 * 1000,
+    // Reuse the last successful result for three minutes on this device.
+    staleTime: 3 * 60 * 1000,
     refetchOnMount: true,
     refetchOnWindowFocus: true,
   });
@@ -90,6 +89,8 @@ export function useProcessRefundMutation() {
   return useMutation({
     mutationKey: ['sales', 'processRefund'],
     mutationFn: processRefund,
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales', 'historyFlat'] });
@@ -145,6 +146,8 @@ export function useSetSaleGroupGuideMutation() {
   return useMutation({
     mutationKey: ['sales', 'setSaleGroupGuide'],
     mutationFn: (payload) => setSaleGroupGuide(payload),
+    networkMode: 'always',
+    retry: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales', 'historyFlat'] });

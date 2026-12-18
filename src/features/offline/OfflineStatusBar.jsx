@@ -15,13 +15,10 @@ import {
   syncAllOfflineToServer,
 } from './offlineSync';
 import {
-  isBrowserOnline,
   countUnsyncedStockChecks,
   countUnsyncedOfflineAttendance,
   countUnsyncedOfflineChecklist,
 } from './offlineDB';
-import { recheckStalePhotoCodes } from '../products/stalePhotoCodes';
-import { useAdminStore } from '../../store/adminStore';
 import { checkSupabaseConnection } from '../../db/supabaseRest';
 import queryClient from '../../providers/queryClient';
 import { setBackendReachable } from './networkUtils';
@@ -44,9 +41,19 @@ function formatAgoShort(isoDate) {
   return `${d}d ago`;
 }
 
+function salesSyncFailureReason(result) {
+  const details = [result?.error, ...(result?.errors || []).map((item) => item.error)]
+    .filter(Boolean).join(' ').toLowerCase();
+  if (/stock|inventory|p0001/.test(details)) return 'Insufficient stock for an offline sale.';
+  if (/network|fetch|abort|timeout|offline|unreachable/.test(details)) return 'The server connection was interrupted.';
+  if (/permission|unauthorized|forbidden|jwt|401|403/.test(details)) return 'Server access was denied.';
+  if (/verif/.test(details)) return 'The saved sale could not be verified on the server.';
+  if (/group/.test(details)) return 'The sale group could not be saved on the server.';
+  return 'The server could not save an offline sale.';
+}
+
 export default function OfflineStatusBar() {
   const { showToast, showToastTyped } = useToast();
-  const isAdmin = useAdminStore((s) => s.isAuthorized());
   const [online, setOnline] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [pendingChecks, setPendingChecks] = useState(0);
@@ -55,27 +62,12 @@ export default function OfflineStatusBar() {
   const [syncedAt, setSyncedAt] = useState(null);
   const [syncStatus, setSyncStatus] = useState('unknown');
   const [cachedCount, setCachedCount] = useState(0);
-  const [syncingProducts, setSyncingProducts] = useState(false);
-  const [recheckingPhotos, setRecheckingPhotos] = useState(false);
   const [syncingSales, setSyncingSales] = useState(false);
   const [syncingChecks, setSyncingChecks] = useState(false);
   const [syncingMisc, setSyncingMisc] = useState(false);
   const firstRun = useRef(true);
   const wasOnline = useRef(false);
   const bgStarted = useRef(false);
-
-  const handleRecheckPhotos = async () => {
-    if (!online || !useAdminStore.getState().isAuthorized() || recheckingPhotos) return;
-    setRecheckingPhotos(true);
-    try {
-      await recheckStalePhotoCodes();
-      showToast('Product photos rechecked.');
-    } catch {
-      showToast('Could not recheck product photos.');
-    } finally {
-      setRecheckingPhotos(false);
-    }
-  };
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -120,8 +112,9 @@ export default function OfflineStatusBar() {
   useEffect(() => {
     let active = true;
     const checkConnection = async () => {
-      if (!isBrowserOnline()) { if (active) setOnline(false); return; }
+      if (navigator.onLine === false) { if (active) setOnline(false); return; }
       try {
+        setBackendReachable(null);
         await checkSupabaseConnection();
         setBackendReachable(true);
         if (active) setOnline(true);
@@ -169,40 +162,74 @@ export default function OfflineStatusBar() {
     };
   }, [showToast, refreshCounts]);
 
+  // Mobile browsers may miss the online event or fire it before the server responds.
+  // Retry reachability only while local changes are waiting to be sent.
+  useEffect(() => {
+    if (online || pendingCount + pendingChecks + pendingAttendance + pendingChecklist === 0) return;
+    const retryConnection = async () => {
+      if (navigator.onLine === false) return;
+      try {
+        setBackendReachable(null);
+        await checkSupabaseConnection();
+        setBackendReachable(true);
+        setOnline(true);
+      } catch {
+        setBackendReachable(false);
+      }
+    };
+    const timer = setInterval(retryConnection, 15 * 1000);
+    const onVisible = () => { if (document.visibilityState === 'visible') retryConnection(); };
+    document.addEventListener('visibilitychange', onVisible);
+    retryConnection();
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [online, pendingCount, pendingChecks, pendingAttendance, pendingChecklist]);
+
   useEffect(() => {
     if (!online) { wasOnline.current = false; return; }
     if (wasOnline.current) return;
     wasOnline.current = true;
     syncAllOfflineToServer()
-      .catch((error) => console.warn('[OfflineStatusBar] pending sync failed:', error))
+      .then((results) => {
+        if (results?.sales?.failed > 0 || results?.sales?.error) {
+          const failed = Number(results.sales.failed || 0);
+          showToastTyped({
+            type: 'error',
+            code: 'OFFLINE_SYNC_FAILED',
+            message: `Auto sync failed${failed ? ` for ${failed} sale(s)` : ''}. ${salesSyncFailureReason(results.sales)} Use Sync to retry.`,
+          });
+        }
+      })
+      .catch((error) => {
+        console.warn('[OfflineStatusBar] pending sync failed:', error);
+        showToastTyped({
+          type: 'error',
+          code: 'OFFLINE_SYNC_FAILED',
+          message: `Auto sync failed. ${salesSyncFailureReason({ error: error?.message })} Use Sync to retry.`,
+        });
+      })
       .finally(() => {
         queryClient.invalidateQueries({ queryKey: ['sales'] });
         queryClient.invalidateQueries({ queryKey: ['inventory'] });
         refreshCounts();
       });
-  }, [online, refreshCounts]);
+  }, [online, refreshCounts, showToastTyped]);
 
-  // On first render: auto-sync if cache is empty or stale (>= 24 hours).
-  // Also sync today's sales. Does NOT block rendering. Runs async in background.
+  // On first render: refresh stale product cache and today's sales.
+  // Pending offline queues are handled by the online-transition effect above.
   useEffect(() => {
     if (!online) return;
     if (!firstRun.current) return;
     firstRun.current = false;
     (async () => {
-      // A page may be reopened after the online event; retry every queue here too.
-      try {
-        await syncAllOfflineToServer();
-        await refreshCounts();
-      } catch (e) {
-        console.warn('[OfflineStatusBar] initial attendance/checklist sync skipped:', e);
-      }
       try {
         const status = await getProductsSyncStatus();
         const stamp = status?.syncedAt ? Date.parse(String(status.syncedAt)) : 0;
         const isEmptyCache = (status?.cachedCount || 0) === 0;
         const isStale = !stamp || Date.now() - stamp >= STALE_MS;
         if (isEmptyCache || isStale) {
-          setSyncingProducts(true);
           await refreshAllData({
             onInfo: (msg) => {
               console.info('[OfflineStatusBar] initial auto-sync:', msg);
@@ -215,8 +242,6 @@ export default function OfflineStatusBar() {
         }
       } catch (e) {
         console.warn('[OfflineStatusBar] initial auto-sync skipped:', e);
-      } finally {
-        setSyncingProducts(false);
       }
     })();
   }, [online, refreshCounts]);
@@ -442,23 +467,7 @@ export default function OfflineStatusBar() {
         <span style={{ color: '#ef4444', fontSize: 12 }}>Product cache: empty</span>
       )}
 
-      {/* Row 2: Unsynced + Buttons */}
-      <span style={{ color: pendingCount > 0 ? '#f59e0b' : 'var(--text-muted)', fontSize: 12 }}>
-        Unsynced sales:{' '}
-        <strong style={{ color: pendingCount > 0 ? '#f59e0b' : 'inherit' }}>{pendingCount}</strong>
-      </span>
-
-      {pendingCount === 0 ? (
-        <span
-          style={{
-            color: 'var(--text-muted)',
-            fontSize: 12,
-            fontStyle: 'italic',
-          }}
-        >
-          All sales are up to date.
-        </span>
-      ) : (
+      {pendingCount > 0 && (
         <button
           type="button"
           onClick={handleSyncSales}
@@ -541,25 +550,6 @@ export default function OfflineStatusBar() {
         </>
       )}
 
-      {isAdmin && <button
-        type="button"
-        onClick={handleRecheckPhotos}
-        disabled={!online || syncingProducts || recheckingPhotos}
-        style={{
-          padding: '4px 12px',
-          borderRadius: 999,
-          border: '1px solid var(--border-soft)',
-          background: '#141420',
-          color: !online || syncingProducts || recheckingPhotos ? 'var(--text-muted)' : 'var(--text-main)',
-          cursor: !online || syncingProducts || recheckingPhotos ? 'not-allowed' : 'pointer',
-          fontSize: 12,
-          fontWeight: 600,
-          whiteSpace: 'nowrap',
-        }}
-        title="Recheck old sales for Product List photo visibility"
-      >
-        {recheckingPhotos ? 'Rechecking...' : 'Recheck'}
-      </button>}
     </div>
   );
 }

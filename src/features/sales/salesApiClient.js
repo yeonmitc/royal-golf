@@ -140,6 +140,27 @@ async function mergeWithOfflineSales(serverResult, fromDate, toDate) {
   }
 }
 
+async function mergeWithPendingChanges(result, fromDate, toDate) {
+  const merged = await mergeWithOfflineSales(result, fromDate, toDate);
+  const { getUnsyncedOfflineRefunds } = await import('../offline/offlineDB');
+  const pendingRefunds = await getUnsyncedOfflineRefunds();
+  if (!pendingRefunds.length) return merged;
+  const refundsBySaleId = new Map(pendingRefunds.map((refund) => [String(refund.sale_id), refund]));
+  return {
+    ...merged,
+    rows: (merged?.rows || []).map((row) => {
+      const refund = refundsBySaleId.get(String(row.saleId));
+      return refund ? {
+        ...row,
+        isRefunded: true,
+        refundedAt: refund.created_at,
+        refundReason: refund.reason,
+        _offlineRefundPending: true,
+      } : row;
+    }),
+  };
+}
+
 export function checkoutCart(cartItems) {
   // Use a single implementation with integrated offline fallback (IndexedDB queue).
   // Never route through salesApi.local.checkoutCart (Dexie sales/saleItems tables
@@ -241,41 +262,18 @@ export async function getSalesHistoryFilteredResult(args) {
     }
     return local.getSalesHistoryFilteredResult(args);
   };
-  const hasLocalDateCache = async () => {
-    const todayCache = args?.fromDate === todayKey && args?.toDate === todayKey;
-    if (todayCache) {
-      if (isTodayFile(await getSnapshot())) return true;
-      const cachedDate = await getMeta('today_sales_date', null);
-      return cachedDate === todayKey;
-    }
-    if (args?.fromDate !== yesterdayKey || args?.toDate !== yesterdayKey) return false;
-    if (isYesterdayFile(await getSnapshot())) return true;
-    return await getMeta('yesterday_sales_cache_date') === yesterdayKey
-      && Array.isArray(await getMeta('yesterday_sales_cache'));
-  };
-  if (!isBrowserOnline()) {
-    return mergeWithOfflineSales(await readLocalHistory(), args?.fromDate, args?.toDate);
-  }
-  if (await hasLocalDateCache()) {
-    return mergeWithOfflineSales(await readLocalHistory(), args?.fromDate, args?.toDate);
-  }
-  const isRecentDateQuery = (args?.fromDate === todayKey && args?.toDate === todayKey)
-    || (args?.fromDate === yesterdayKey && args?.toDate === yesterdayKey);
-  if (!isRecentDateQuery) {
-    const localHistory = await readLocalHistory();
-    if (localHistory?.hasAnySales) {
-      return mergeWithOfflineSales(localHistory, args?.fromDate, args?.toDate);
-    }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return mergeWithPendingChanges(await readLocalHistory(), args?.fromDate, args?.toDate);
   }
   try {
     const result = await supabase.getSalesHistoryFilteredResult(args);
     // Merge unsynced offline sales into server results
-    return await mergeWithOfflineSales(result, args?.fromDate, args?.toDate);
+    return await mergeWithPendingChanges(result, args?.fromDate, args?.toDate);
   } catch (e) {
     if (isNetworkFailure(e)) {
       // Offline: try local DB, then merge offline sales
       const localResult = await readLocalHistory();
-      return await mergeWithOfflineSales(localResult, args?.fromDate, args?.toDate);
+      return await mergeWithPendingChanges(localResult, args?.fromDate, args?.toDate);
     }
     throw e;
   }

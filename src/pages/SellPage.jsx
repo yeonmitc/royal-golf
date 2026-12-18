@@ -494,7 +494,8 @@ export default function SellPage({ calculatorRoute = false }) {
           : 'Sale saved on this device. This sale will be synced when the internet connection is restored.');
       }
 
-      // Navigate immediately; clipboard copy runs in background and reports via global toast.
+      // A clipboard write after async sale persistence may lose the mobile browser's
+      // user-activation permission. Keep the sale flow independent of that best-effort copy.
       const saleLines = receiptItems.map((item) => formatSaleCopyLine({
         soldAt: result.soldAt,
         code: item.code,
@@ -509,7 +510,6 @@ export default function SellPage({ calculatorRoute = false }) {
         })
         .catch((copyError) => {
           console.error('Sale saved, but clipboard copy failed.', copyError);
-          showToast('Sale saved, but clipboard copy failed. Copy the rows from Sales History.');
         });
       navigate('/sales');
     } catch (e) {
