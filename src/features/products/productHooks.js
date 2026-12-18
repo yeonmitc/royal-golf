@@ -59,9 +59,10 @@ export function useProductWithInventory(code, options = {}) {
 export function useProductInventoryList(options = {}) {
   return useQuery({
     queryKey: ['inventory', 'withProducts'],
-    queryFn: getProductInventoryList,
+    queryFn: () => getProductInventoryList({ preferServer: true }),
     networkMode: 'always',       // run query even when browser is offline, so IDB fallback works
-    staleTime: 1000 * 60 * 2,   // 2분간 재사용 (느린 인터넷에서 반복 조회 방지)
+    staleTime: 0,
+    refetchOnMount: 'always',
     ...options,
   });
 }

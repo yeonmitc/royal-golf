@@ -55,8 +55,8 @@ export default function InventoryPage() {
   const { data: allProducts = [], isLoading, isError, error } = useProductInventoryList({
     queryKey: ['inventory', 'withProducts', 'server'],
     queryFn: () => getProductInventoryList({ preferServer: true }),
-    staleTime: 3 * 60 * 1000,
-    refetchOnMount: true,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const isAdmin = useAdminStore((s) => s.isAuthorized());

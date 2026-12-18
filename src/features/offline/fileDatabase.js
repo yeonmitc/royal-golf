@@ -137,6 +137,48 @@ export async function refreshSaleFilesFromCache() {
   return true;
 }
 
+export async function updateProductFiles(code, changes) {
+  const folder = await permittedFolder({ mode: 'readwrite' });
+  if (!folder) return false;
+  const productCode = String(code || '').trim();
+  const readJson = async (name) => JSON.parse(await (await folder.getFileHandle(name)).getFile().then((file) => file.text()));
+  const writeJson = async (name, value) => {
+    const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
+    await writer.write(JSON.stringify(value, null, 2));
+    await writer.close();
+  };
+  const products = await readJson('products.json');
+  const nextProducts = (products || []).map((row) => row.code === productCode ? { ...row, ...changes } : row);
+  await writeJson('products.json', nextProducts);
+  if (changes.sizes_json !== undefined) {
+    const inventory = typeof changes.sizes_json === 'string' ? JSON.parse(changes.sizes_json) : changes.sizes_json;
+    const inventories = await readJson('inventories.json');
+    const nextInventories = (inventories || []).filter((row) => row.code !== productCode);
+    if (inventory) nextInventories.push({ ...inventory, code: productCode });
+    await writeJson('inventories.json', nextInventories);
+  }
+  return true;
+}
+
+export async function refreshProductFilesFromCache() {
+  const folder = await permittedFolder({ mode: 'readwrite' });
+  if (!folder) return false;
+  const products = await db.table('product_cache').toArray();
+  const inventories = products.flatMap((row) => {
+    if (!row.sizes_json) return [];
+    const inventory = typeof row.sizes_json === 'string' ? JSON.parse(row.sizes_json) : row.sizes_json;
+    return [{ ...inventory, code: row.code }];
+  });
+  const writeJson = async (name, value) => {
+    const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
+    await writer.write(JSON.stringify(value, null, 2));
+    await writer.close();
+  };
+  await writeJson('products.json', products.map(({ sizes_json: _sizes, ...row }) => row));
+  await writeJson('inventories.json', inventories);
+  return true;
+}
+
 export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true } = {}) {
   const folder = await permittedFolder({ request: requestPermission, mode: 'readwrite' });
   if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');

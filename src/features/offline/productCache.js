@@ -117,6 +117,7 @@ export async function replaceCachedProducts(rows, updatedAtIso) {
       free_gift: Boolean(r.free_gift ?? false),
       brand: r.brand ?? null,
       color: r.color ?? null,
+      mix_colors: Array.isArray(r.mix_colors) ? r.mix_colors : [],
       photo_path: r.photo_path ?? null,
       photo_updated_at: r.photo_updated_at ?? null,
       check_status: r.check_status ?? 'unchecked',
@@ -158,4 +159,10 @@ export async function updateCachedProduct(code, changes) {
   if (!previous) return;
   const next = { ...previous, ...changes, code: productCode, updated_at: new Date().toISOString() };
   await table.put(next);
+  const { updateProductFiles } = await import('./fileDatabase');
+  try {
+    await updateProductFiles(productCode, changes);
+  } catch (error) {
+    console.warn('[offlineDB] Product files could not be refreshed:', error);
+  }
 }

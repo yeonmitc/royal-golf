@@ -4,7 +4,7 @@ import { sbDelete, sbInsert, sbSelect, sbUpdate, sbRpc, getPhotoPublicUrl, uploa
 import { requireAdminOrThrow } from '../../utils/admin';
 import codePartsSeed from '../../db/seed/seed-code-parts.json';
 import { getSizeOptionsByCode } from '../../utils/sizeMapper';
-import { buildOfflineInventoryList, getAllCachedProducts, getCachedProductByCode, isBrowserOnline } from '../offline/offlineDB';
+import { buildOfflineInventoryList, getAllCachedProducts, getCachedProductByCode, isBrowserOnline, replaceCachedProducts } from '../offline/offlineDB';
 import { updateCachedProduct } from '../offline/productCache';
 import { processDetailPhoto, generateThumbnail, validatePhotoFile } from '../../utils/imageUtils';
 
@@ -338,21 +338,14 @@ export async function getInventoryByCode(code) {
   if (!code) return [];
   const c = String(code).trim();
 
-  const cachedProduct = await getCachedProductByCode(c);
-  if (cachedProduct?.sizes_json) {
-    const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
-    return (localProduct?.sizes || []).map((row) => ({ ...row, sizeDisplay: row.size }));
-  }
-
-  const { getDatabaseFolder } = await import('../offline/fileDatabase');
-  if (await getDatabaseFolder().catch(() => null)) {
-    const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
-    if (localProduct?.sizes?.length) {
-      return localProduct.sizes.map((row) => ({ ...row, sizeDisplay: row.size }));
+  const forceOffline = !isBrowserOnline();
+  if (forceOffline) {
+    const cachedProduct = await getCachedProductByCode(c);
+    if (cachedProduct?.sizes_json) {
+      const localProduct = (await buildOfflineInventoryList()).find((row) => row.code === c);
+      return (localProduct?.sizes || []).map((row) => ({ ...row, sizeDisplay: row.size }));
     }
   }
-
-  const forceOffline = !isBrowserOnline();
 
   if (forceOffline) {
     try {
@@ -383,6 +376,7 @@ export async function getInventoryByCode(code) {
       limit: 1,
     });
     const row = rows?.[0];
+    if (row) await updateCachedProduct(c, { sizes_json: JSON.stringify(row) });
     return inventoriesRowToInventoryList(c, row);
   } catch (e) {
     if (isNetworkFailure(e)) {
@@ -505,6 +499,26 @@ export async function getProductInventoryList({ preferServer = false } = {}) {
         error_created_at: err?.createdAt ?? null,
       };
     });
+
+    try {
+      await replaceCachedProducts(products.map((product) => {
+        const inventory = byCode.get(String(product.code || '').trim());
+        return {
+          code: product.code,
+          name: product.nameKo,
+          sale_price: product.salePricePhp,
+          free_gift: product.freeGift,
+          mix_colors: product.mixColors,
+          photo_path: product.photoPath,
+          photo_updated_at: product.photoUpdatedAt,
+          sizes_json: inventory ? JSON.stringify(inventory) : null,
+        };
+      }));
+      const { refreshProductFilesFromCache } = await import('../offline/fileDatabase');
+      await refreshProductFilesFromCache();
+    } catch (cacheError) {
+      console.warn('[products] Product cache refresh failed after server read:', cacheError);
+    }
 
     // Keep erro_stock-only codes visible in Check Stock even if product/inventory rows are missing.
     const orphanErrorRows = [];
