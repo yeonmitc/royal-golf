@@ -23,9 +23,9 @@ import {
   ONLINE_ID,
 } from '../features/guides/guideSelectOptions';
 import { useProductInventoryList } from '../features/products/productHooks';
-import { getInventoryByCode } from '../features/products/productApi';
+import { getInventoryByCode, getProductByCode } from '../features/products/productApi';
 import ProductScanResult from '../features/products/components/ProductScanResult';
-import { hasFixedWhiteSaleColor } from '../features/products/mixColorRules';
+import { hasFixedWhiteSaleColor, hasNoMixColorSelection } from '../features/products/mixColorRules';
 import { useCheckoutCartMutation } from '../features/sales/salesHooks';
 import { convertPhpPaymentAmount } from '../features/sales/paymentConversion';
 import { getShopExchangeRatesLocalFirst, readShopExchangeRates } from '../features/sales/shopExchangeRates';
@@ -50,14 +50,13 @@ function calculateGuidePrice(price, { isPeter, isMrMoon, isKakaoFriend, isNowtra
   return amount;
 }
 
-function hasMixColorRequiringChange(items, products = []) {
-  const colorsByCode = new Map(products.map((product) => [product.code, product.mixColors || []]));
+function hasMixColorRequiringChange(items) {
   return items.some((item) => {
     if (hasFixedWhiteSaleColor(item.code)) return false;
+    if (hasNoMixColorSelection(item.code)) return false;
     if (String(item.code || '').trim().split('-')[3]?.toUpperCase() !== 'MX') return false;
     const selected = String(item.color || '').trim();
-    const allowed = colorsByCode.get(item.code) || [];
-    return !selected || !allowed.includes(selected);
+    return !selected;
   });
 }
 
@@ -356,6 +355,30 @@ export default function SellPage({ calculatorRoute = false }) {
     if (hasMixColorRequiringChange(currentItems, inventoryList)) {
       showToast('Check color');
       return;
+    }
+
+    if (isBrowserOnline()) {
+      try {
+        const mixCodes = [...new Set(currentItems
+          .filter((item) => String(item.code || '').trim().split('-')[3]?.toUpperCase() === 'MX' && !hasNoMixColorSelection(item.code))
+          .map((item) => String(item.code || '').trim()))];
+        const freshProducts = await Promise.all(mixCodes.map((code) => getProductByCode(code)));
+        const colorsByCode = new Map(freshProducts.filter(Boolean).map((product) => [product.code, product.mixColors || []]));
+        const normalize = (color) => String(color || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const hasInvalidColor = currentItems.some((item) => {
+          const code = String(item.code || '').trim();
+          if (!mixCodes.includes(code)) return false;
+          const allowed = colorsByCode.get(code) || [];
+          return !allowed.some((color) => normalize(color) === normalize(item.color));
+        });
+        if (hasInvalidColor) {
+          showToast('Check color');
+          return;
+        }
+      } catch {
+        showToast('Could not verify product colors. Please try again.');
+        return;
+      }
     }
 
     // Check the current SKU directly: the full inventory list can be stale or incomplete.
@@ -770,7 +793,7 @@ export default function SellPage({ calculatorRoute = false }) {
                         </div>
                       ),
                       size: item.sizeDisplay || formatSizeDisplay(item.code, item.size),
-                      color: item.color || (String(item.code || '').split('-')[3]?.toUpperCase() === 'MX' ? 'Check color' : '—'),
+                      color: item.color || (String(item.code || '').split('-')[3]?.toUpperCase() === 'MX' && !hasNoMixColorSelection(item.code) ? 'Check color' : '—'),
                       qty: (() => {
                         const codeKey = String(item.code || '').trim();
                         const sizeKey = String(item.size || 'Free').trim() || 'Free';

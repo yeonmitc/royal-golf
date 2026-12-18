@@ -22,6 +22,7 @@ import { normalizeAppError } from '../../../utils/errorHandler';
 import { validateProductCode, isProductCodeExists } from '../productApi';
 import { getSizeOptionsByCode } from '../../../utils/sizeMapper';
 import ProductPhoto from './ProductPhoto';
+import { hasNoMixColorSelection } from '../mixColorRules';
 
 const SLIM_SIZE_TARGET = { M: 'S', L: 'M', XL: 'L', '2XL': 'XL', '3XL': '2XL', '4XL': '3XL', '5XL': '4XL' };
 
@@ -68,7 +69,8 @@ export default function ProductLookup({
   const { data: allCodeParts = [] } = useCodeParts();
   const mixColorOptions = allCodeParts.filter((part) => part.group === 'color' && String(part.label || '').toLowerCase() !== 'mix');
   const isMixColor = String(prod?.colorCode || '').toUpperCase() === 'MX';
-  const usesMixColorsAsSizes = isMixColor && !['TP', 'BT', 'GG', 'DR', 'SH'].includes(String(prod?.typeCode || '').toUpperCase());
+  const skipsMixColorSelection = hasNoMixColorSelection(prod?.code);
+  const usesMixColorsAsSizes = isMixColor && !skipsMixColorSelection && !['TP', 'BT', 'GG', 'DR', 'SH'].includes(String(prod?.typeCode || '').toUpperCase());
   const singleColor = !isMixColor && ((allCodeParts.find((part) => part.group === 'color' && String(part.code).toUpperCase() === String(prod?.colorCode || '').toUpperCase())
     || (codePartsSeed.color || []).find((part) => String(part.code).toUpperCase() === String(prod?.colorCode || '').toUpperCase()))?.label?.trim()
     || ({ YW: 'Yellow' })[String(prod?.colorCode || '').toUpperCase()]);
@@ -76,6 +78,11 @@ export default function ProductLookup({
   const sortedMixColors = usesMixColorsAsSizes
     ? [...displayColors].sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase(), 'en'))
     : [];
+  const showSingleMixColorOnFree = usesMixColorsAsSizes
+    && sortedMixColors.length === 1
+    && (prod?.inventory || []).filter((row) => ['S', 'M', 'L', 'XL', '2XL', '3XL'].includes(String(row.size || '').trim().toUpperCase()))
+      .every((row) => Number(row.stockQty || 0) === 0)
+    && Number((prod?.inventory || []).find((row) => String(row.size || '').trim() === 'Free')?.stockQty || 0) > 0;
 
   useEffect(() => {
     if (!edit) setShowAdminPricing(false);
@@ -873,7 +880,11 @@ export default function ProductLookup({
                   }}
                 >
                   {sizes.map((s, index) => {
-                    const mixColor = usesMixColorsAsSizes && s.size !== 'Free' ? sortedMixColors[index] : null;
+                    const mixColor = usesMixColorsAsSizes
+                      ? (showSingleMixColorOnFree
+                        ? (s.size === 'Free' ? sortedMixColors[0] : null)
+                        : (s.size !== 'Free' ? sortedMixColors[index] : null))
+                      : null;
                     const replacement = usesMixColorsAsSizes ? mixColor : (prod.slimFix ? s.slimDisplay : null);
                     return (
                       <div key={`${s.size}-${s.qty}`} style={{ minWidth: 0 }}>
@@ -926,7 +937,7 @@ export default function ProductLookup({
                   </div>
                 )}
               </div>
-              {edit && String(prod.colorCode || '').toUpperCase() === 'MX' && (
+              {edit && String(prod.colorCode || '').toUpperCase() === 'MX' && !skipsMixColorSelection && (
                 <div style={{ marginTop: 12 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gold-soft)', marginBottom: 7 }}>
                     Mix colors · {localMixColors.length}/{localMixColorCount} selected
@@ -967,7 +978,7 @@ export default function ProductLookup({
                   </Button>
                 </div>
               )}
-              {(isMixColor || displayColors.length > 0 || isAdmin) && !edit && (
+              {(isMixColor || displayColors.length > 0 || isAdmin) && !edit && !skipsMixColorSelection && (
                 <div style={{ marginTop: 20 }}>
                   {!isMixColor || !colorSettingOpen ? (
                     <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>

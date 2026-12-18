@@ -8,7 +8,7 @@ import { useCartStore } from '../../../store/cartStore';
 import { useProductWithInventory } from '../productHooks';
 import { getSizeOptionsByCode, formatSizeDisplay } from '../../../utils/sizeMapper';
 import ProductPhoto from './ProductPhoto';
-import { hasFixedWhiteSaleColor } from '../mixColorRules';
+import { hasFixedWhiteSaleColor, hasNoMixColorSelection } from '../mixColorRules';
 
 const SLIM_SIZE_TARGET = { M: 'S', L: 'M', XL: 'L', '2XL': 'XL', '3XL': '2XL', '4XL': '3XL', '5XL': '4XL' };
 
@@ -114,10 +114,16 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
 
   const defaultColor = findLabel('color', data.colorCode);
   const isMix = String(data.colorCode || '').toUpperCase() === 'MX';
-  const usesMixColorsAsSizes = isMix && !['TP', 'BT', 'GG', 'DR', 'SH'].includes(String(data.typeCode || '').toUpperCase()) && !hasFixedWhiteSaleColor(data.code);
+  const skipsMixColorSelection = hasNoMixColorSelection(data.code);
+  const usesMixColorsAsSizes = isMix && !['TP', 'BT', 'GG', 'DR', 'SH'].includes(String(data.typeCode || '').toUpperCase()) && !skipsMixColorSelection;
   const sortedMixColors = usesMixColorsAsSizes
     ? [...(data.mixColors || [])].sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase(), 'en'))
     : [];
+  const showSingleMixColorOnFree = usesMixColorsAsSizes
+    && sortedMixColors.length === 1
+    && (data.inventory || []).filter((row) => ['S', 'M', 'L', 'XL', '2XL', '3XL'].includes(String(row.size || '').trim().toUpperCase()))
+      .every((row) => Number(row.stockQty || 0) === 0)
+    && Number((data.inventory || []).find((row) => String(row.size || '').trim() === 'Free')?.stockQty || 0) > 0;
   const sizeOptions = getSizeOptionsByCode(data.code);
   const sizeLabels = new Map(sizeOptions.map((opt) => [opt.key, opt.label]));
   const sizeRows = sizeOptions.map((opt, index) => {
@@ -125,9 +131,13 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
     return {
       size: opt.key,
       sizeDisplay: opt.label,
-      mixColor: opt.key === 'Free' ? null : sortedMixColors[index],
+      mixColor: showSingleMixColorOnFree
+        ? (opt.key === 'Free' ? sortedMixColors[0] : null)
+        : (opt.key === 'Free' ? null : sortedMixColors[index]),
       displayReplacement: usesMixColorsAsSizes
-        ? (opt.key === 'Free' ? null : sortedMixColors[index])
+        ? (showSingleMixColorOnFree
+          ? (opt.key === 'Free' ? sortedMixColors[0] : null)
+          : (opt.key === 'Free' ? null : sortedMixColors[index]))
         : (data.slimFix ? sizeLabels.get(SLIM_SIZE_TARGET[opt.key]) : null),
       stockQty: Number(inventory?.stockQty ?? 0) || 0,
     };
@@ -143,7 +153,7 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
         return;
       }
       if (getRemainingSizeStock(sizeRow) < Number(editingCartItem.qty || 1)) return;
-      setItemColor(editingCartItem.code, editingCartItem.size, hasFixedWhiteSaleColor(data.code) ? 'White' : sizeRow.mixColor || (isMix ? selectedColor : defaultColor));
+      setItemColor(editingCartItem.code, editingCartItem.size, hasFixedWhiteSaleColor(data.code) ? 'White' : skipsMixColorSelection ? '' : sizeRow.mixColor || (isMix ? selectedColor : defaultColor));
       setItemSize(editingCartItem.code, editingCartItem.size, sizeRow.size, formatSizeDisplay(data.code, sizeRow.size));
       onFinishCartEdit?.();
       return;
@@ -159,7 +169,7 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
       size: sizeRow.size,
       sizeDisplay: formatSizeDisplay(data.code, sizeRow.size),
       nameKo: data.nameKo || derivedName,
-      color: hasFixedWhiteSaleColor(data.code) ? 'White' : sizeRow.mixColor || (isMix ? selectedColor : defaultColor),
+      color: hasFixedWhiteSaleColor(data.code) ? 'White' : skipsMixColorSelection ? '' : sizeRow.mixColor || (isMix ? selectedColor : defaultColor),
       unitPricePhp: data.salePricePhp,
       qty: 1,
     });
@@ -216,7 +226,7 @@ export default function ProductScanResult({ code, editingCartItem = null, onFini
         </div>
       )}
 
-      {remainingTotalStock > 0 && isMix && (!usesMixColorsAsSizes || sizeRows.some((row) => !row.mixColor)) && !hasFixedWhiteSaleColor(data.code) && (
+      {remainingTotalStock > 0 && isMix && !skipsMixColorSelection && (!usesMixColorsAsSizes || sizeRows.some((row) => !row.mixColor)) && !hasFixedWhiteSaleColor(data.code) && (
           <div>
             <div>
               <div style={{ marginBottom: 5, fontWeight: 700, textAlign: 'center', color: 'var(--gold-soft)' }}>Color</div>
