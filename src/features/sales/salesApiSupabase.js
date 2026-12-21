@@ -1737,105 +1737,47 @@ async function getSalesHistoryFlatFiltered({ fromDate = '', toDate = '', query =
   const groupIds = [...new Set(filtered.map((r) => r.sale_group_id).filter(Boolean))];
   const groupMap = new Map();
   if (groupIds.length > 0) {
-    // If we have many groups, fetching by ID list might be too long for URL.
-    // If we have filtered by date, we can fetch sale_groups by the same date range?
-    // sale_groups has sold_at.
-    // However, here we just use sbSelectAll with IN list if reasonable size, or ALL if huge?
-    // Let's use IN list. If it fails, we catch and fetch all?
-    // Or just fetch all if count > 500?
-    // If we fetch all sale_groups (id, guide_id), it might be heavy but safe.
-    // Given current usage, let's try fetching with IN list first.
-
-    // Note: buildInList handles quotes.
-    const inList = buildInList(groupIds);
-    if (inList !== '()') {
+    const readGroups = async (groupFilters, byId = false) => {
+      const read = byId ? sbSelect : sbSelectAll;
       try {
-        let groups;
-        try {
-          groups = await sbSelectAll('sale_groups', {
-            select: 'id,guide_id,local_guide_name,guide_commission',
-            filters: [{ column: 'id', op: 'in', value: inList }],
+        return await read('sale_groups', {
+          select: 'id,guide_id,local_guide_name,guide_commission',
+          filters: groupFilters,
+        });
+      } catch (e) {
+        const msg = String(e?.message || '').toLowerCase();
+        if (msg.includes('local_guide_name') || msg.includes('local guide')) {
+          return read('sale_groups', {
+            select: 'id,guide_id,guide_commission',
+            filters: groupFilters,
           });
-        } catch (e) {
-          const msg = String(e?.message || '').toLowerCase();
-          if (msg.includes('local_guide_name') || msg.includes('local guide')) {
-            groups = await sbSelectAll('sale_groups', {
-              select: 'id,guide_id,guide_commission',
-              filters: [{ column: 'id', op: 'in', value: inList }],
-            });
-          } else {
-            throw e;
-          }
         }
-        (groups || []).forEach((g) =>
-          groupMap.set(g.id, {
-            guideId: g.guide_id ?? null,
-            localGuideName: String(g.local_guide_name || '').trim(),
-            guideCommission: Number(g.guide_commission ?? 0) || 0,
-          })
-        );
-      } catch {
-        // If IN list is too long, fallback to fetching all sale_groups (lightweight select)
-        // filtering by date if possible would be better, but we lack easy access to date range here if we used 'all'.
-        // If hasFrom/hasTo, we can filter sale_groups by date.
-        if (hasFrom || hasTo) {
-          const filters = [];
-          if (hasFrom) {
-            const lower = localDayStartAsUtcIso(fromKey);
-            if (lower) filters.push({ column: 'sold_at', op: 'gte', value: lower });
-          }
-          if (hasTo) {
-            const upperKey = nextDayKey(toKey);
-            const upper = localDayStartAsUtcIso(upperKey);
-            if (upper) filters.push({ column: 'sold_at', op: 'lt', value: upper });
-          }
+        throw e;
+      }
+    };
+    const addGroups = (groups) => {
+      (groups || []).forEach((g) =>
+        groupMap.set(g.id, {
+          guideId: g.guide_id ?? null,
+          localGuideName: String(g.local_guide_name || '').trim(),
+          guideCommission: Number(g.guide_commission ?? 0) || 0,
+        })
+      );
+    };
 
-          let groups;
-          try {
-            groups = await sbSelectAll('sale_groups', {
-              select: 'id,guide_id,local_guide_name,guide_commission',
-              filters,
-            });
-          } catch (e) {
-            const msg = String(e?.message || '').toLowerCase();
-            if (msg.includes('local_guide_name') || msg.includes('local guide')) {
-              groups = await sbSelectAll('sale_groups', {
-                select: 'id,guide_id,guide_commission',
-                filters,
-              });
-            } else {
-              throw e;
-            }
-          }
-          (groups || []).forEach((g) =>
-            groupMap.set(g.id, {
-              guideId: g.guide_id ?? null,
-              localGuideName: String(g.local_guide_name || '').trim(),
-              guideCommission: Number(g.guide_commission ?? 0) || 0,
-            })
-          );
-        } else {
-          let groups;
-          try {
-            groups = await sbSelectAll('sale_groups', {
-              select: 'id,guide_id,local_guide_name,guide_commission',
-            });
-          } catch (e) {
-            const msg = String(e?.message || '').toLowerCase();
-            if (msg.includes('local_guide_name') || msg.includes('local guide')) {
-              groups = await sbSelectAll('sale_groups', { select: 'id,guide_id,guide_commission' });
-            } else {
-              throw e;
-            }
-          }
-          (groups || []).forEach((g) =>
-            groupMap.set(g.id, {
-              guideId: g.guide_id ?? null,
-              localGuideName: String(g.local_guide_name || '').trim(),
-              guideCommission: Number(g.guide_commission ?? 0) || 0,
-            })
-          );
-        }
+    // The sales query is already limited to the selected dates. Read matching
+    // groups by date too, instead of sending every group ID in the URL.
+    addGroups(await readGroups(filters));
+
+    // A sale time may have been edited independently from its group's time.
+    // Fetch only those exceptional groups by ID so their guide data is retained.
+    if (hasFrom || hasTo) {
+      const missingIds = groupIds.filter((id) => !groupMap.has(id));
+      const chunkSize = 100;
+      for (let i = 0; i < missingIds.length; i += chunkSize) {
+        addGroups(await readGroups([
+          { column: 'id', op: 'in', value: buildInList(missingIds.slice(i, i + chunkSize)) },
+        ], true));
       }
     }
   }

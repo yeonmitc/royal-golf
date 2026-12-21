@@ -187,9 +187,9 @@ export default function OfflineStatusBar() {
   }, [showToast, refreshCounts]);
 
   // Mobile browsers may miss the online event or fire it before the server responds.
-  // Retry reachability only while local changes are waiting to be sent.
+  // Retry while the status is offline, even when there are no pending changes.
   useEffect(() => {
-    if (online || pendingCount + pendingEdits + pendingRefunds + pendingChecks + pendingAttendance + pendingChecklist === 0) return;
+    if (online) return;
     const retryConnection = async () => {
       if (navigator.onLine === false) return;
       try {
@@ -209,7 +209,7 @@ export default function OfflineStatusBar() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [online, pendingCount, pendingEdits, pendingRefunds, pendingChecks, pendingAttendance, pendingChecklist]);
+  }, [online]);
 
   useEffect(() => {
     if (!online) { wasOnline.current = false; return; }
