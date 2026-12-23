@@ -85,21 +85,61 @@ export async function getDatabaseFolder() {
   return (await db.table('offline_file_handles').get(HANDLE_KEY))?.handle || null;
 }
 
+export const DEFAULT_DATABASE_PATH = 'proshop-offline\\data';
+
+function displayPath(handle) {
+  return handle?.name?.toLowerCase() === 'data' ? DEFAULT_DATABASE_PATH : handle?.name || '';
+}
+
 export async function getDatabaseFolderPath() {
-  return (await db.table('offline_file_handles').get(HANDLE_KEY))?.path || '';
+  const row = await db.table('offline_file_handles').get(HANDLE_KEY);
+  return row?.path || displayPath(row?.handle);
 }
 
 export async function saveDatabaseFolderPath(path) {
   const row = await db.table('offline_file_handles').get(HANDLE_KEY);
   if (!row?.handle) throw new Error('FOLDER_NOT_SELECTED');
-  await db.table('offline_file_handles').put({ ...row, path: String(path || '').trim() });
+  const folder = await permittedFolder({ request: true, mode: 'readwrite' });
+  if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');
+  const nextRow = { ...row, path: String(path || '').trim(), pathSavedAt: new Date().toISOString() };
+  await db.table('offline_file_handles').put(nextRow);
+  const file = await folder.getFileHandle('datapath.txt', { create: true });
+  let previousInfo = {};
+  try { previousInfo = JSON.parse(await (await file.getFile()).text()); } catch { /* Create metadata for older folders. */ }
+  const writer = await file.createWritable();
+  try {
+    await writer.write(JSON.stringify({ ...previousInfo, folderPath: nextRow.path, pathSavedAt: nextRow.pathSavedAt }, null, 2));
+    await writer.close();
+  } catch (error) {
+    await writer.abort();
+    throw error;
+  }
 }
 
-export async function chooseDatabaseFolder() {
+async function resolveDatabaseFolder(selected) {
+  if (selected.name.toLowerCase() !== 'proshop-offline') return selected;
+  return selected.getDirectoryHandle('data');
+}
+
+export async function chooseDatabaseFolder({ importing = false } = {}) {
   if (!window.showDirectoryPicker) throw new Error('FOLDER_PICKER_UNAVAILABLE');
-  const previous = await getDatabaseFolder();
-  const handle = await window.showDirectoryPicker({ mode: 'readwrite', ...(previous ? { startIn: previous } : {}) });
-  await db.table('offline_file_handles').put({ key: HANDLE_KEY, handle, path: '' });
+  const table = db.table('offline_file_handles');
+  const previous = await table.get(HANDLE_KEY);
+  const selected = await window.showDirectoryPicker({
+    id: 'proshop-database',
+    mode: 'readwrite',
+    ...(previous?.handle ? { startIn: previous.handle } : {}),
+  });
+  const handle = await resolveDatabaseFolder(selected);
+  if (importing) await handle.getFileHandle(TABLE_FILES.products);
+  if (previous?.handle && await handle.isSameEntry(previous.handle)) return handle;
+  let path = '';
+  try {
+    const file = await (await handle.getFileHandle('datapath.txt')).getFile();
+    const info = JSON.parse(await file.text());
+    if (typeof info?.folderPath === 'string') path = info.folderPath.trim();
+  } catch { /* A newly selected folder may have no saved path. */ }
+  await table.put({ key: HANDLE_KEY, handle, path: path || displayPath(handle) });
   return handle;
 }
 
@@ -233,9 +273,14 @@ export async function refreshProductFilesFromCache() {
   return true;
 }
 
-export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true } = {}) {
+export async function writeFileDatabase({ requestPermission = false, onProgress, referenceData = {}, keys = null, writePhotos = true, scheduledFolder } = {}) {
   const folder = await permittedFolder({ request: requestPermission, mode: 'readwrite' });
   if (!folder) throw new Error('FOLDER_PERMISSION_REQUIRED');
+  if (scheduledFolder) {
+    if (!await folder.isSameEntry(scheduledFolder)) throw new Error('FOLDER_CHANGED');
+    // Standalone sales and other pending files can be newer than the browser cache.
+    keys = Object.keys(TABLE_FILES).filter((key) => !key.startsWith('pending'));
+  }
   const previous = await readFileDatabase();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
@@ -289,7 +334,7 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
     exchangeRates: referenceData.exchangeRates || null,
   };
   const photoCount = products.filter((row) => row.photo_path).length * 2;
-  const totalSteps = Object.keys(TABLE_FILES).length + photoCount + 2;
+  const totalSteps = Object.keys(TABLE_FILES).length + photoCount + 3;
   let doneSteps = 0;
   const advance = () => { doneSteps++; onProgress?.({ done: doneSteps, total: totalSteps }); };
   const writeText = async (name, content) => {
@@ -339,6 +384,14 @@ export async function writeFileDatabase({ requestPermission = false, onProgress,
   }
   const { products: _products, inventories: _inventories, guides: _guides, todaySales: _todaySales, salesQuantities: _salesQuantities, pendingSales: _pendingSales, stockChecks: _stockChecks, attendance: _attendance, checklist: _checklist, pendingStockChecks: _pendingStockChecks, pendingAttendance: _pendingAttendance, pendingChecklist: _pendingChecklist, pendingRefunds: _pendingRefunds, pendingSaleEdits: _pendingSaleEdits, employees: _employees, schedules: _schedules, monthlyAttendance: _monthlyAttendance, monthlyChecklist: _monthlyChecklist, yesterdaySales: _yesterdaySales, exchangeRates: _exchangeRates, ...meta } = snapshot;
   await writeText(META_FILE, JSON.stringify(meta, null, 2));
+  advance();
+  const folderSettings = await db.table('offline_file_handles').get(HANDLE_KEY);
+  await writeText('datapath.txt', JSON.stringify({
+    folderPath: String(folderSettings?.path || '').trim(),
+    pathSavedAt: folderSettings?.pathSavedAt || null,
+    dataSyncedAt: snapshot.syncedAt,
+    dataDate: snapshot.todayDate || null,
+  }, null, 2));
   advance();
   await writeText('db.js', `// Shop PC database table manifest. JSON tables are loaded from this folder.\nwindow.ROYAL_SHOP_DB = ${JSON.stringify({ version: 1, tables: TABLE_FILES }, null, 2)};\n`);
   advance();
@@ -391,8 +444,15 @@ export async function countPhotoFiles() {
  * This allows offline data loading when there's no internet connection.
  */
 export async function importFolderDatabase({ onProgress } = {}) {
-  const handle = await chooseDatabaseFolder();
-  const folder = handle;
+  let folder = await permittedFolder({ request: true, mode: 'readwrite' });
+  if (folder) {
+    try {
+      await folder.getFileHandle(TABLE_FILES.products);
+    } catch {
+      folder = null;
+    }
+  }
+  if (!folder) folder = await chooseDatabaseFolder({ importing: true });
 
   // Read all table files
   const readJson = async (name) => {
@@ -416,6 +476,7 @@ export async function importFolderDatabase({ onProgress } = {}) {
     advance(1);
   }
   const fileMeta = await readJson(META_FILE);
+  if (!Array.isArray(tables.products)) throw new Error('INVALID_PRODUCTS_FILE');
   const completedSaleEditTokens = new Set(
     (await db.table('app_meta').get(COMPLETED_SALE_EDIT_TOKENS_KEY))?.value || []
   );

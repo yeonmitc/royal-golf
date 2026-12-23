@@ -6,60 +6,64 @@ let _scheduledRefreshInFlight = null;
 
 function getLastScheduledTimeMs() {
   const now = new Date();
-  const scheduled = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8).getTime();
+  const scheduled = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime();
   return Date.now() >= scheduled ? scheduled : 0;
-}
-
-async function shouldRunScheduledRefresh() {
-  const lastScheduledMs = getLastScheduledTimeMs();
-  if (!lastScheduledMs) return false;
-  const lastRun = await getMeta('last_scheduled_refresh_at', null);
-  const lastRunMs = lastRun ? Date.parse(String(lastRun)) : 0;
-  return lastRunMs < lastScheduledMs;
 }
 
 async function runScheduledRefresh() {
   if (!isBrowserOnline()) return;
   if (_scheduledRefreshInFlight) return _scheduledRefreshInFlight;
-  _scheduledRefreshInFlight = runScheduledRefreshOnce().finally(() => { _scheduledRefreshInFlight = null; });
+  const refresh = navigator.locks
+    ? navigator.locks.request('proshop-daily-sync', { ifAvailable: true }, (lock) => lock && runScheduledRefreshOnce())
+    : runScheduledRefreshOnce();
+  _scheduledRefreshInFlight = refresh.finally(() => { _scheduledRefreshInFlight = null; });
   return _scheduledRefreshInFlight;
 }
 
 async function runScheduledRefreshOnce() {
   try {
-    const needed = await shouldRunScheduledRefresh();
-    if (!needed) return;
+    const scheduled = getLastScheduledTimeMs();
+    if (!scheduled) return;
+    const { getDatabaseFolder, hasDatabaseFolderPermission } = await import('./fileDatabase');
+    const folder = await getDatabaseFolder();
+    const key = folder ? 'last_folder_refresh_at' : 'last_scheduled_refresh_at';
+    if (Date.parse(await getMeta(key, null)) >= scheduled) return;
+    if (folder && !await hasDatabaseFolderPermission()) return;
     console.info('[offlineSync] Scheduled refresh triggered');
     const { syncAllOfflineToServer } = await import('./syncManager');
     const syncResults = await syncAllOfflineToServer();
     if (Object.values(syncResults).some((result) => result?.error || result?.failed > 0)) {
       throw new Error('PENDING_QUEUE_SYNC_FAILED');
     }
-    const { getDatabaseFolder, hasDatabaseFolderPermission } = await import('./fileDatabase');
-    if (await getDatabaseFolder()) {
-      if (!await hasDatabaseFolderPermission()) return;
+    if (folder) {
       const { syncFileDatabase } = await import('./databaseSync');
-      await syncFileDatabase();
-      window.dispatchEvent(new Event('offline-database-updated'));
+      const comparison = await syncFileDatabase({ scheduledFolder: folder });
+      window.dispatchEvent(new CustomEvent('offline-database-updated', { detail: { comparison } }));
     } else {
       const { syncBrowserDatabase } = await import('./databaseSync');
       await syncBrowserDatabase();
     }
-    await setMeta('last_scheduled_refresh_at', new Date().toISOString());
+    await setMeta(key, new Date().toISOString());
   } catch (e) {
     console.warn('[offlineSync] Scheduled refresh failed (non-fatal):', e);
   }
 }
 
+function onReachability(event) {
+  if (event.detail === true) runScheduledRefresh();
+}
+
 export function startScheduledRefresh() {
   if (_scheduleIntervalId) return;
   if (typeof window === 'undefined') return;
-  setTimeout(() => runScheduledRefresh(), 30 * 1000);
+  window.addEventListener('royal-backend-reachability', onReachability);
+  runScheduledRefresh();
   _scheduleIntervalId = setInterval(() => runScheduledRefresh(), 60 * 1000);
 }
 
 export function stopScheduledRefresh() {
   if (_scheduleIntervalId) {
+    window.removeEventListener('royal-backend-reachability', onReachability);
     clearInterval(_scheduleIntervalId);
     _scheduleIntervalId = null;
   }

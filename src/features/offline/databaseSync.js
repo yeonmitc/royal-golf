@@ -104,7 +104,7 @@ export async function getDatabaseComparison() {
   return { local, online, photoFiles, ratesMatch, missingKeys, mismatch, syncedAt: snapshot?.syncedAt || null };
 }
 
-export async function syncFileDatabase({ requestPermission = false, onProgress, syncDate = new Date() } = {}) {
+export async function syncFileDatabase({ requestPermission = false, onProgress, scheduledFolder, syncDate = new Date() } = {}) {
   if (!isBrowserOnline()) throw new Error('OFFLINE');
   onProgress?.({ percent: 0, stage: 'Refreshing data' });
   const result = await refreshAllData({ salesDateKey: todayKey(syncDate) });
@@ -121,7 +121,7 @@ export async function syncFileDatabase({ requestPermission = false, onProgress, 
   }, { refreshProducts: false });
   if (photos.failed) throw new Error(`PHOTO_SYNC_FAILED:${photos.failed}`);
   onProgress?.({ percent: 65, stage: 'Writing PC files' });
-  await writeFileDatabase({ requestPermission, referenceData, onProgress: ({ done, total }) => {
+  await writeFileDatabase({ requestPermission, scheduledFolder, referenceData, onProgress: ({ done, total }) => {
     onProgress?.({ percent: 65 + Math.round((done / Math.max(total, 1)) * 30), stage: 'Writing PC files' });
   } });
   onProgress?.({ percent: 95, stage: 'Checking database' });

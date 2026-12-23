@@ -9,6 +9,7 @@ import {
 } from '../features/offline/databaseSync';
 import {
   chooseDatabaseFolder,
+  DEFAULT_DATABASE_PATH,
   getDatabaseFolder,
   getDatabaseFolderPath,
   importFolderDatabase,
@@ -128,6 +129,10 @@ export default function HomePage() {
   const { showToast } = useToast();
   useEffect(() => {
     let active = true;
+    const onDatabaseUpdated = (event) => {
+      if (event.detail?.comparison) setComparison(event.detail.comparison);
+    };
+    window.addEventListener('offline-database-updated', onDatabaseUpdated);
     getDatabaseFolder().then((folder) => {
       if (!active) return;
       setFolderName(folder?.name || '');
@@ -146,6 +151,7 @@ export default function HomePage() {
     });
     return () => {
       active = false;
+      window.removeEventListener('offline-database-updated', onDatabaseUpdated);
     };
   }, []);
   useEffect(() => {
@@ -277,7 +283,7 @@ export default function HomePage() {
             .catch(() => {});
       });
     } catch (error) {
-      if (error?.name !== 'AbortError') setStatus('Could not load data from folder.');
+      setStatus(error?.name === 'AbortError' ? '' : 'Check products.json or use Change Folder to select the data folder.');
     } finally {
       setLoading(false);
     }
@@ -287,7 +293,7 @@ export default function HomePage() {
     try {
       const folder = await chooseDatabaseFolder();
       setFolderName(folder.name);
-      setFolderPath('');
+      setFolderPath(await getDatabaseFolderPath());
       setComparison(null);
       setStatus('Checking files in the selected folder...');
       if (isBrowserOnline()) {
@@ -296,7 +302,7 @@ export default function HomePage() {
         setStatus(data.mismatch ? 'Missing or outdated files are marked red. Sync Database to update them.' : 'All database files match.');
       }
     } catch (error) {
-      if (error?.name !== 'AbortError') setStatus('Could not select folder. Use Chrome or Edge.');
+      if (error?.name !== 'AbortError') setStatus('Choose proshop-offline with a data subfolder, or select the data folder directly.');
     }
   };
   const saveFolderPath = async () => {
@@ -513,7 +519,7 @@ export default function HomePage() {
                 value={folderPath}
                 onChange={(event) => setFolderPath(event.target.value)}
                 onBlur={saveFolderPath}
-                placeholder={`e.g. D:\\${folderName}`}
+                placeholder={DEFAULT_DATABASE_PATH}
                 style={{
                   flex: '0 1 280px',
                   minWidth: 180,
@@ -556,9 +562,10 @@ export default function HomePage() {
               size="sm"
               type="button"
               onClick={connectFolder}
+              disabled={loading || syncing}
               style={{ width: 'auto', flex: '0 0 auto' }}
             >
-              📂 {folderName ? 'Change Folder' : 'Choose Folder'}
+              📂 {folderName ? 'Change Folder' : `Choose Folder (${DEFAULT_DATABASE_PATH})`}
             </Button>
           )}
         </div>
