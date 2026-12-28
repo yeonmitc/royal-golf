@@ -250,12 +250,27 @@ export default function SchedulerPage() {
   const getPayrollTotal = (name) =>
     (payrollResult?.employees[name]?.totalPay || 0) + (manualHolidayDays[name] || 0) * 150 + getPayrollExtra(name);
   const withPayrollExtras = (detail, name) => {
+    const manualDays = manualHolidayDays[name] || 0;
+    let text = detail;
+    if (manualDays > 0) {
+      const totalDays = (payrollResult?.employees[name]?.holidayDays || 0) + manualDays;
+      const holidayLine = `Holiday extra\n₱150 × ${totalDays} days = ₱${(totalDays * 150).toLocaleString()}`;
+      const automaticLine = /Holiday extra\n₱150 × \d+ days = ₱[\d,]+(?: \([^\n]*\))?/;
+      if (automaticLine.test(text)) {
+        text = text.replace(automaticLine, (line) => {
+          const dates = line.match(/\(([^\n]*)\)$/)?.[1];
+          return `${holidayLine} (${[dates, `${manualDays} manual`].filter(Boolean).join(', ')})`;
+        });
+      } else {
+        text = text.replace('(No schedules found in this period)\n', '');
+        text = text.replace(/Total = ₱[\d,]+/, `${holidayLine} (${manualDays} manual)\n\nTotal = ₱0`);
+      }
+    }
     const additions = (payrollExtras[name] || [])
       .filter((extra) => extraDescription(extra) && Number(extra.amount) > 0)
       .map((extra) => `${extraDescription(extra)} = ₱${Number(extra.amount).toLocaleString()}`);
-    if (manualHolidayDays[name] > 0) additions.unshift(`Manual holiday extra: ₱150 × ${manualHolidayDays[name]} = ₱${(manualHolidayDays[name] * 150).toLocaleString()}`);
-    if (!additions.length) return detail;
-    return detail.replace(/Total = ₱[\d,]+/, () => `${additions.join('\n')}\n\nTotal = ₱${getPayrollTotal(name).toLocaleString()}`);
+    if (!additions.length && !manualDays) return text;
+    return text.replace(/Total = ₱[\d,]+/, () => `${additions.length ? `${additions.join('\n')}\n\n` : ''}Total = ₱${getPayrollTotal(name).toLocaleString()}`);
   };
   const updatePayrollExtra = (name, index, field, value) => {
     setPayrollExtras((current) => ({
