@@ -137,10 +137,6 @@ export default function SellPage({ calculatorRoute = false }) {
       if (calculatorRoute) setCalculatorRates(readCalculatorRates(rates));
     }).catch(() => {});
   }, [calculatorRoute]);
-  const calculatorAmount = Number(calculatorPhp) || 0;
-  const calculatorKrw = convertPhpPaymentAmount(calculatorAmount, 'KRW', calculatorRates.krw);
-  const calculatorUsd = convertPhpPaymentAmount(calculatorAmount, 'USD', calculatorRates.usd);
-
   const syncCalculatorInputs = (amount, rates) => {
     const krw = convertPhpPaymentAmount(amount, 'KRW', rates.krw);
     const usd = convertPhpPaymentAmount(amount, 'USD', rates.usd);
