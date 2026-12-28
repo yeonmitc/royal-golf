@@ -236,19 +236,24 @@ export default function SchedulerPage() {
   const [berlynCopyText, setBerlynCopyText] = useState('');
   const [thirdCopyText, setThirdCopyText] = useState('');
   const [payrollExtras, setPayrollExtras] = useState({});
+  const [manualHolidayDays, setManualHolidayDays] = useState({});
   const [payrollSaving, setPayrollSaving] = useState(false);
+  const extraDescription = (extra) => extra.description === 'Other'
+    ? String(extra.customDescription || '').trim()
+    : String(extra.description || '').trim();
   const getPayrollExtra = (name) => (payrollExtras[name] || []).reduce(
-    (sum, extra) => sum + (extra.description.trim() ? Math.max(0, Number(extra.amount) || 0) : 0), 0
+    (sum, extra) => sum + (extraDescription(extra) ? Math.max(0, Number(extra.amount) || 0) : 0), 0
   );
   const payrollExtrasIncomplete = Object.values(payrollExtras).some((rows) =>
-    rows.some((extra) => !extra.description.trim() || !(Number(extra.amount) > 0))
+    rows.some((extra) => !extraDescription(extra) || !(Number(extra.amount) > 0))
   );
   const getPayrollTotal = (name) =>
-    (payrollResult?.employees[name]?.totalPay || 0) + getPayrollExtra(name);
+    (payrollResult?.employees[name]?.totalPay || 0) + (manualHolidayDays[name] || 0) * 150 + getPayrollExtra(name);
   const withPayrollExtras = (detail, name) => {
     const additions = (payrollExtras[name] || [])
-      .filter((extra) => extra.description.trim() && Number(extra.amount) > 0)
-      .map((extra) => `${extra.description.trim()} = ₱${Number(extra.amount).toLocaleString()}`);
+      .filter((extra) => extraDescription(extra) && Number(extra.amount) > 0)
+      .map((extra) => `${extraDescription(extra)} = ₱${Number(extra.amount).toLocaleString()}`);
+    if (manualHolidayDays[name] > 0) additions.unshift(`Manual holiday extra: ₱150 × ${manualHolidayDays[name]} = ₱${(manualHolidayDays[name] * 150).toLocaleString()}`);
     if (!additions.length) return detail;
     return detail.replace(/Total = ₱[\d,]+/, () => `${additions.join('\n')}\n\nTotal = ₱${getPayrollTotal(name).toLocaleString()}`);
   };
@@ -668,8 +673,8 @@ export default function SchedulerPage() {
     };
     try {
       setLoading(true);
-      if (await loadCachedMonth()) return;
       if (!isBrowserOnline()) {
+        if (await loadCachedMonth()) return;
         throw new Error('SCHEDULE_CACHE_MISSING');
       }
       const baseQuery = {
@@ -1738,6 +1743,7 @@ export default function SchedulerPage() {
             }
             setPayrollExpenseExists(false);
             setPayrollExtras({});
+            setManualHolidayDays({});
             setPayrollExpenseChecking(true);
             setPayrollResult(result);
             setJaniceCopyText(result.janiceDetail);
@@ -1869,7 +1875,26 @@ export default function SchedulerPage() {
                       <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.sharedDays}</td>
                       <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.soloDays}</td>
                       <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.tenHourDays}</td>
-                      <td style={{ textAlign: 'center', padding: '6px 8px' }}>{r.holidayDays}</td>
+                      <td style={{ textAlign: 'center', padding: '6px 8px' }}>
+                        <span>{r.holidayDays + (manualHolidayDays[name] || 0)} </span>
+                        <span title="Add holiday days manually">+</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={Math.max(0, 14 - r.holidayDays)}
+                          step="1"
+                          inputMode="numeric"
+                          aria-label={`${name} additional holiday days`}
+                          value={manualHolidayDays[name] ?? 0}
+                          onChange={(e) => {
+                            const value = e.target.value === '' ? 0 : Number(e.target.value);
+                            if (!Number.isInteger(value) || value < 0 || value > 14 - r.holidayDays) return;
+                            setManualHolidayDays((current) => ({ ...current, [name]: value }));
+                          }}
+                          disabled={payrollExpenseExists || payrollSaving}
+                          style={{ width: 40, textAlign: 'center', boxSizing: 'border-box' }}
+                        />
+                      </td>
                       <td style={{ textAlign: 'right', padding: '6px 8px', fontWeight: 1000 }}>
                         ₱{getPayrollTotal(name).toLocaleString()}
                       </td>
@@ -1888,7 +1913,7 @@ export default function SchedulerPage() {
                     type="button"
                     aria-label={`Add ${name} pay item`}
                     onClick={() => setPayrollExtras((current) => ({
-                      ...current, [name]: [...(current[name] || []), { description: '', amount: '' }],
+                      ...current, [name]: [...(current[name] || []), { description: '', customDescription: '', amount: '' }],
                     }))}
                     style={{ width: 28, height: 28, flex: '0 0 28px', borderRadius: '50%', border: '1px solid var(--gold-soft)', background: 'transparent', color: 'var(--gold-soft)', fontSize: 20, lineHeight: 1, cursor: 'pointer' }}
                   >+
@@ -1896,7 +1921,8 @@ export default function SchedulerPage() {
                 </div>
                 {(payrollExtras[name] || []).map((extra, index) => (
                   <div key={index} style={{ display: 'grid', gridTemplateColumns: '110px minmax(0, 1fr) auto', gap: 6 }}>
-                    <select
+                    <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
+                      <select
                       aria-label={`${name} description ${index + 1}`}
                       value={extra.description}
                       onChange={(e) => updatePayrollExtra(name, index, 'description', e.target.value)}
@@ -1907,7 +1933,19 @@ export default function SchedulerPage() {
                       <option value="Bonus">Bonus</option>
                       <option value="Tip">Tip</option>
                       <option value="GoodJob">GoodJob</option>
-                    </select>
+                      <option value="Other">Other</option>
+                      <option value="Holiday">Holiday</option>
+                      </select>
+                      {extra.description === 'Other' && (
+                        <input
+                          aria-label={`${name} other description ${index + 1}`}
+                          placeholder="Description"
+                          value={extra.customDescription || ''}
+                          onChange={(e) => updatePayrollExtra(name, index, 'customDescription', e.target.value)}
+                          style={{ minWidth: 0, width: '100%', boxSizing: 'border-box' }}
+                        />
+                      )}
+                    </div>
                     <input
                       aria-label={`${name} pesos ${index + 1}`}
                       type="number"
@@ -2071,11 +2109,14 @@ export default function SchedulerPage() {
                   `${payrollResult.startDate.slice(5).replace('-', '/')}-${payrollResult.endDate.slice(5).replace('-', '/')} ` +
                   `B:${getPayrollTotal('Berlyn')} ` +
                   `J:${getPayrollTotal('Janice')}`;
-                const extraDetails = Object.keys(payrollResult.employees).flatMap((name) =>
-                  (payrollExtras[name] || [])
-                    .filter((extra) => extra.description.trim() && Number(extra.amount) > 0)
-                    .map((extra) => `${name}: ${extra.description.trim()} ₱${Number(extra.amount).toLocaleString()}`)
-                );
+                const extraDetails = Object.keys(payrollResult.employees).flatMap((name) => [
+                  ...(manualHolidayDays[name] > 0
+                    ? [`${name}: Manual holiday ${manualHolidayDays[name]} × ₱150 = ₱${(manualHolidayDays[name] * 150).toLocaleString()}`]
+                    : []),
+                  ...(payrollExtras[name] || [])
+                    .filter((extra) => extraDescription(extra) && Number(extra.amount) > 0)
+                    .map((extra) => `${name}: ${extraDescription(extra)} ₱${Number(extra.amount).toLocaleString()}`),
+                ]);
                 await sbInsert(
                   'expenses',
                   [

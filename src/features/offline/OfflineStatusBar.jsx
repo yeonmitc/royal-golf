@@ -1,6 +1,9 @@
 // src/features/offline/OfflineStatusBar.jsx
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
+import Button from '../../components/common/Button';
+import Modal from '../../components/common/Modal';
+import { chooseDatabaseFolder } from './fileDatabase';
 import { normalizeAppError } from '../../utils/errorHandler';
 import {
   countPendingOfflineSales,
@@ -81,6 +84,9 @@ export default function OfflineStatusBar() {
   const [syncingSales, setSyncingSales] = useState(false);
   const [syncingChecks, setSyncingChecks] = useState(false);
   const [syncingMisc, setSyncingMisc] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [folderPickerBusy, setFolderPickerBusy] = useState(false);
+  const [folderPickerError, setFolderPickerError] = useState('');
   const firstRun = useRef(true);
   const wasOnline = useRef(false);
   const bgStarted = useRef(false);
@@ -170,7 +176,12 @@ export default function OfflineStatusBar() {
     window.addEventListener('online', onOnline);
     checkConnection();
     const onDatabaseUpdated = () => showToast('offline database updated.');
+    const onFolderUnavailable = () => {
+      setFolderPickerError('');
+      setFolderPickerOpen(true);
+    };
     window.addEventListener('offline-database-updated', onDatabaseUpdated);
+    window.addEventListener('royal-offline-folder-unavailable', onFolderUnavailable);
     window.addEventListener('offline', onOffline);
     window.addEventListener('royal-backend-reachability', onBackendReachability);
     window.addEventListener('royal-inventory-db-blocked', onDbBlocked);
@@ -179,12 +190,30 @@ export default function OfflineStatusBar() {
       active = false;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline-database-updated', onDatabaseUpdated);
+      window.removeEventListener('royal-offline-folder-unavailable', onFolderUnavailable);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('royal-backend-reachability', onBackendReachability);
       window.removeEventListener('royal-inventory-db-blocked', onDbBlocked);
       window.removeEventListener('royal-inventory-db-update-required', onDbUpdateRequired);
     };
   }, [showToast, refreshCounts]);
+
+  const reconnectFolder = async () => {
+    if (folderPickerBusy) return;
+    setFolderPickerBusy(true);
+    setFolderPickerError('');
+    try {
+      await chooseDatabaseFolder();
+      setFolderPickerOpen(false);
+      showToast('PC folder connected. Local data refresh will retry automatically.');
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        setFolderPickerError('Could not open this folder. Select proshop-offline or its data folder.');
+      }
+    } finally {
+      setFolderPickerBusy(false);
+    }
+  };
 
   // Mobile browsers may miss the online event or fire it before the server responds.
   // Retry while the status is offline, even when there are no pending changes.
@@ -635,6 +664,22 @@ export default function OfflineStatusBar() {
           </button>
         </>
       )}
+
+      <Modal
+        open={folderPickerOpen}
+        title="Reconnect offline data folder"
+        size="content"
+        onClose={() => setFolderPickerOpen(false)}
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setFolderPickerOpen(false)} disabled={folderPickerBusy}>Later</Button>
+            <Button variant="primary" size="sm" onClick={reconnectFolder} loading={folderPickerBusy}>Choose folder</Button>
+          </>
+        }
+      >
+        <p>The saved PC folder cannot be opened. Online data is still available. Choose the same proshop-offline folder or its data folder to resume automatic local saving.</p>
+        {folderPickerError && <p role="alert" style={{ color: '#ef4444' }}>{folderPickerError}</p>}
+      </Modal>
 
     </div>
   );

@@ -116,9 +116,9 @@ export async function saveDatabaseFolderPath(path) {
   }
 }
 
-async function resolveDatabaseFolder(selected) {
+async function resolveDatabaseFolder(selected, importing) {
   if (selected.name.toLowerCase() !== 'proshop-offline') return selected;
-  return selected.getDirectoryHandle('data');
+  return selected.getDirectoryHandle('data', { create: !importing });
 }
 
 export async function chooseDatabaseFolder({ importing = false } = {}) {
@@ -130,9 +130,15 @@ export async function chooseDatabaseFolder({ importing = false } = {}) {
     mode: 'readwrite',
     ...(previous?.handle ? { startIn: previous.handle } : {}),
   });
-  const handle = await resolveDatabaseFolder(selected);
+  const handle = await resolveDatabaseFolder(selected, importing);
   if (importing) await handle.getFileHandle(TABLE_FILES.products);
-  if (previous?.handle && await handle.isSameEntry(previous.handle)) return handle;
+  const sameFolder = previous?.handle
+    ? await handle.isSameEntry(previous.handle).catch(() => false)
+    : false;
+  if (sameFolder) {
+    window.dispatchEvent(new Event('royal-offline-folder-selected'));
+    return handle;
+  }
   let path = '';
   try {
     const file = await (await handle.getFileHandle('datapath.txt')).getFile();
@@ -140,6 +146,7 @@ export async function chooseDatabaseFolder({ importing = false } = {}) {
     if (typeof info?.folderPath === 'string') path = info.folderPath.trim();
   } catch { /* A newly selected folder may have no saved path. */ }
   await table.put({ key: HANDLE_KEY, handle, path: path || displayPath(handle) });
+  window.dispatchEvent(new Event('royal-offline-folder-selected'));
   return handle;
 }
 

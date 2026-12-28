@@ -17,6 +17,7 @@ import { sbSelect } from '../db/supabaseRest';
 import { useToast } from '../context/ToastContext';
 import { syncAllOfflineToServer } from '../features/offline/offlineSync';
 import { getAllCachedProducts, isBrowserOnline } from '../features/offline/offlineDB';
+import { isBackendReachabilityKnown } from '../features/offline/networkUtils';
 
 const EMPTY_ROWS = [];
 
@@ -31,6 +32,42 @@ export default function SalesHistoryPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [syncingPending, setSyncingPending] = useState(false);
+  const [autoSyncFinished, setAutoSyncFinished] = useState(false);
+  const autoSyncStarted = useRef(false);
+  useEffect(() => {
+    let active = true;
+    const startAutoSync = () => {
+      if (autoSyncStarted.current || !isBackendReachabilityKnown() || !isBrowserOnline()) return;
+      autoSyncStarted.current = true;
+      setSyncingPending(true);
+      syncAllOfflineToServer()
+        .then(async (results) => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['sales'] }),
+            queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+            queryClient.invalidateQueries({ queryKey: ['products'] }),
+          ]);
+          if (active && (results.sales?.error || results.sales?.failed > 0)) showToast('Sales sync failed. Pending sales are still saved on this device.');
+        })
+        .catch(() => {
+          if (active) showToast('Sales sync failed. Pending sales are still saved on this device.');
+        })
+        .finally(() => {
+          if (active) {
+            setSyncingPending(false);
+            setAutoSyncFinished(true);
+          }
+        });
+    };
+    startAutoSync();
+    window.addEventListener('online', startAutoSync);
+    window.addEventListener('royal-backend-reachability', startAutoSync);
+    return () => {
+      active = false;
+      window.removeEventListener('online', startAutoSync);
+      window.removeEventListener('royal-backend-reachability', startAutoSync);
+    };
+  }, [queryClient, showToast]);
   const syncPending = async () => {
     if (syncingPending || !isBrowserOnline()) return;
     setSyncingPending(true);
@@ -719,7 +756,7 @@ export default function SalesHistoryPage() {
     <div className="page-container">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
         <h2 style={{ margin: 0 }}>Sales History</h2>
-        {hasPendingSales && <Button variant="outline" size="sm" type="button" onClick={syncPending} disabled={syncingPending || !isBrowserOnline()} loading={syncingPending}>🔄 Sync</Button>}
+        {hasPendingSales && autoSyncFinished && <Button variant="outline" size="sm" type="button" onClick={syncPending} disabled={syncingPending || !isBrowserOnline()} loading={syncingPending}>🔄 Sync</Button>}
       </div>
 
       <div style={{ marginBottom: 12 }}>
