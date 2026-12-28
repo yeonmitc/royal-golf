@@ -694,8 +694,14 @@ export async function checkoutCartWithOfflineFallback(payload) {
   if (items.length === 0) throw new Error('No items with quantity > 0.');
 
   const soldAt = nowLocalIsoLikeUtc();
-  const saleGroupId = crypto.randomUUID();
+  const saleGroupId = payload?.checkoutId || crypto.randomUUID();
   const browserOnline = isBrowserOnline();
+  const saveOffline = (params) => {
+    if (payload?.retryCheckout) {
+      throw new Error('Previous sale status is uncertain. Reconnect and check Sales List before retrying.');
+    }
+    return fallbackSaveOfflineCart(params);
+  };
   const saveFromCachedProducts = async () => {
     const cachedProducts = await Promise.all(productCodes.map((code) =>
       getCachedProductByCode(String(code || '').trim())
@@ -709,7 +715,7 @@ export async function checkoutCartWithOfflineFallback(payload) {
     const missing = productCodes.filter((code) => !productMap.has(String(code || '').trim()));
     if (missing.length) throw new Error(`Missing product cache for: ${missing.slice(0, 5).join(', ')}`);
     const { rows: saleRows, totalAmount, totalQty } = buildRows(productMap);
-    return fallbackSaveOfflineCart({ saleGroupId, soldAt, guideId, localGuideName, isMrMoon, isPeter, isKakaoFriend, isNowtravel, saleRows, totalAmount, totalQty });
+    return saveOffline({ saleGroupId, soldAt, guideId, localGuideName, isMrMoon, isPeter, isKakaoFriend, isNowtravel, saleRows, totalAmount, totalQty });
   };
 
   // =============================================================
@@ -839,7 +845,7 @@ export async function checkoutCartWithOfflineFallback(payload) {
       'totalAmount=',
       totalAmount
     );
-    return await fallbackSaveOfflineCart({
+    return await saveOffline({
       saleGroupId,
       soldAt,
       guideId,
@@ -940,7 +946,7 @@ export async function checkoutCartWithOfflineFallback(payload) {
       const missing = productCodes.filter((c) => !productMap.has(String(c || '').trim()));
       if (missing.length) throw e;
       const { rows: saleRows, totalAmount, totalQty } = buildRows(productMap);
-      return await fallbackSaveOfflineCart({
+      return await saveOffline({
         saleGroupId,
         soldAt,
         guideId,
@@ -963,7 +969,34 @@ export async function checkoutCartWithOfflineFallback(payload) {
 
   const { rows: salesToInsert, totalAmount, totalQty } = buildRows(productMap);
 
+  // A retry of the same checkout must inspect its original transaction first.
+  let previousRows;
+  let previousGroup;
+  try {
+    previousRows = await sbSelect('sales', {
+      select: 'id,code,size_std,qty,price,sold_at',
+      filters: [{ column: 'sale_group_id', op: 'eq', value: saleGroupId }],
+    });
+    previousGroup = await sbSelect('sale_groups', {
+      select: 'id',
+      filters: [{ column: 'id', op: 'eq', value: saleGroupId }],
+      limit: 1,
+    });
+  } catch (error) {
+    if (!isNetworkFailure(error)) throw error;
+    return saveOffline({ saleGroupId, soldAt, guideId, localGuideName, isMrMoon, isPeter, isKakaoFriend, isNowtravel, saleRows: salesToInsert, totalAmount, totalQty });
+  }
+  if (previousRows?.length) {
+    const signature = (row) => `${row.code}|${row.size_std}|${row.qty}|${Number(row.price)}`;
+    const saved = previousRows.map(signature).sort();
+    const expected = salesToInsert.map(signature).sort();
+    if (saved.length !== expected.length || saved.some((value, index) => value !== expected[index])) {
+      throw new Error('A sale with this checkout ID is incomplete. Check Sales List before retrying.');
+    }
+    return { saleId: previousRows[0].id, soldAt: previousRows[0].sold_at, totalAmount, itemCount: totalQty };
+  }
   let saleRowsCreated = false;
+  let serverWriteStarted = false;
   try {
     const baseRow = {
       id: saleGroupId,
@@ -978,7 +1011,10 @@ export async function checkoutCartWithOfflineFallback(payload) {
       !guideId && localGuideName ? { ...baseRow, local_guide_name: localGuideName } : baseRow;
     console.time('[checkout] sale_groups_insert');
     try {
-      await sbInsert('sale_groups', [withLocal], { returning: 'minimal' });
+      if (!previousGroup?.length) {
+        serverWriteStarted = true;
+        await sbInsert('sale_groups', [withLocal], { returning: 'minimal' });
+      }
     } catch (e) {
       const msg = String(e?.message || '').toLowerCase();
       if (
@@ -1000,6 +1036,7 @@ export async function checkoutCartWithOfflineFallback(payload) {
     let rowsToInsert = salesToInsert;
     console.time('[checkout] sales_insert');
     try {
+      serverWriteStarted = true;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           inserted = await sbInsert('sales', rowsToInsert, { returning: 'representation' });
@@ -1104,7 +1141,11 @@ export async function checkoutCartWithOfflineFallback(payload) {
 
     if (!isNetwork) throw e;
 
-    return await fallbackSaveOfflineCart({
+    if (serverWriteStarted) {
+      throw new Error('Sale status is uncertain. Check Sales List before retrying.', { cause: e });
+    }
+
+    return await saveOffline({
       saleGroupId,
       soldAt,
       guideId,

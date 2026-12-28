@@ -1,6 +1,6 @@
 // src/pages/SellPage.jsx
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BarcodeListener from '../components/common/BarcodeListener';
 import Button from '../components/common/Button';
@@ -344,6 +344,9 @@ export default function SellPage({ calculatorRoute = false }) {
   const hasUnchangedMixColor = hasMixColorRequiringChange(cartItems, inventoryList);
 
   const { mutateAsync: checkoutCart, isPending: isCheckoutPending } = useCheckoutCartMutation();
+  const checkoutInFlightRef = useRef(false);
+  const checkoutIdRef = useRef(null);
+  const checkoutFingerprintRef = useRef(null);
 
   const handleCheckout = async () => {
     if (isCheckoutPending) return;
@@ -445,8 +448,27 @@ export default function SellPage({ calculatorRoute = false }) {
       }
     }
 
+    if (checkoutInFlightRef.current) return;
+    const fingerprint = JSON.stringify({ items: currentItems, guideId: currentGuideId, localGuideName: currentLocalGuideName });
+    let retryCheckout = Boolean(checkoutIdRef.current);
+    if (checkoutFingerprintRef.current !== fingerprint) {
+      let saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem('sell_pending_checkout') || 'null'); } catch { /* storage unavailable */ }
+      checkoutIdRef.current = saved?.fingerprint === fingerprint ? saved.id : null;
+      retryCheckout = Boolean(checkoutIdRef.current);
+      checkoutFingerprintRef.current = fingerprint;
+    }
+    if (checkoutIdRef.current && !isBrowserOnline()) {
+      showToast('Previous sale status is uncertain. Reconnect and check Sales List before retrying.');
+      return;
+    }
+    checkoutInFlightRef.current = true;
+    checkoutIdRef.current ||= crypto.randomUUID();
+    try { sessionStorage.setItem('sell_pending_checkout', JSON.stringify({ id: checkoutIdRef.current, fingerprint })); } catch { /* storage unavailable */ }
     try {
       const result = await checkoutCart({
+        checkoutId: checkoutIdRef.current,
+        retryCheckout,
         items: currentItems,
         guideId:
           currentGuideKey === LOCAL_GUIDE_ID ||
@@ -511,6 +533,9 @@ export default function SellPage({ calculatorRoute = false }) {
       }
 
       clearCart();
+      checkoutIdRef.current = null;
+      checkoutFingerprintRef.current = null;
+      try { sessionStorage.removeItem('sell_pending_checkout'); } catch { /* storage unavailable */ }
       if (result && result.isOffline) {
         showToast(navigator.onLine
           ? 'Sale saved locally. Server sync started.'
@@ -546,6 +571,8 @@ export default function SellPage({ calculatorRoute = false }) {
         fallbackMessage: 'The sale could not be saved. Please try again.',
       });
       showAppError({ code: errCode, rawCode, message });
+    } finally {
+      checkoutInFlightRef.current = false;
     }
   };
 
