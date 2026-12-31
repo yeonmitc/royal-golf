@@ -228,9 +228,9 @@ export default function SellPage({ calculatorRoute = false }) {
 
   const { data: guides } = useQuery({
     queryKey: ['guides'],
-    queryFn: getGuides,
+    queryFn: () => getGuides({ refresh: isBrowserOnline() }),
     networkMode: 'always',
-    staleTime: 1000 * 60 * 5,
+    staleTime: 0,
   });
 
   const cartItems = useCartStore((s) => s.items);

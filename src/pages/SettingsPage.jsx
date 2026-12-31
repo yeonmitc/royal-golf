@@ -189,6 +189,7 @@ export default function SettingsPage() {
       setBusy(true);
       const refreshed = await getGuides({ refresh: true });
       queryClient.setQueryData(['guides', 'active'], refreshed);
+      queryClient.setQueryData(['guides'], refreshed);
       showToast(`가이드 목록 재연동 완료 (${refreshed.length}명)`);
     } catch (err) {
       console.error(err);
