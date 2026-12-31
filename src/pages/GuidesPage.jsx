@@ -4,15 +4,21 @@ import { Fragment, useCallback, useMemo, useState } from 'react';
 import Card from '../components/common/Card';
 import DataTable from '../components/common/DataTable';
 import Modal from '../components/common/Modal';
+import Input from '../components/common/Input';
 import { useToast } from '../context/ToastContext';
 import { normalizeAppError } from '../utils/errorHandler';
 import { sbSelect } from '../db/supabaseRest';
 import {
   getGuideStats,
+  getGuides,
   getGuideUnsettledSales,
   getSettlementHistory,
   settleGuideSales,
+  manageCompanyGuide,
+  deleteLocalGuide,
 } from '../features/guides/guideApi';
+import { useAdminStore } from '../store/adminStore';
+import { isBrowserOnline } from '../features/offline/offlineDB';
 
 const TYPE_BADGE = {
   regular: { bg: 'rgba(59,130,246,0.18)', color: '#93c5fd', label: 'Guide' },
@@ -59,7 +65,7 @@ export default function GuidesPage() {
   const { showToast, showToastTyped } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: guideStats, isLoading } = useQuery({
+  const { data: guideStats, isLoading, isError: isGuideError } = useQuery({
     queryKey: ['guideStats'],
     queryFn: getGuideStats,
   });
@@ -117,12 +123,56 @@ export default function GuidesPage() {
   }, [guideStats]);
 
   const [typeFilter, setTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('active');
+  const [newGuideName, setNewGuideName] = useState('');
+  const [showAddGuide, setShowAddGuide] = useState(false);
+  const [guideAction, setGuideAction] = useState(null);
+  const [guideActionError, setGuideActionError] = useState('');
   const [rankingYear, setRankingYear] = useState(() => String(new Date().getFullYear()));
   const [selectedRankingMonth, setSelectedRankingMonth] = useState(() => String(new Date().getMonth() + 1).padStart(2, '0'));
   const [selectedGuide, setSelectedGuide] = useState(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState(new Set());
   const [expandedDateKey, setExpandedDateKey] = useState(null);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  const { mutate: saveGuide, isPending: isSavingGuide } = useMutation({
+    mutationFn: async ({ action, guideId, name }) => {
+      if (!isBrowserOnline()) throw new Error('OFFLINE');
+      const admin = useAdminStore.getState();
+      if (!admin.isAuthorized()) throw new Error('ADMIN_AUTH_REQUIRED');
+      if (action === 'deleteLocal') {
+        await deleteLocalGuide({ guideId, password: admin.adminPassword });
+      } else {
+        await manageCompanyGuide({ action, guideId, name, password: admin.adminPassword });
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['guideStats'] });
+      void getGuides({ refresh: true }).then((refreshed) => {
+        queryClient.setQueryData(['guides'], refreshed);
+        queryClient.setQueryData(['guides', 'active'], refreshed);
+      }).catch(() => {
+        queryClient.invalidateQueries({ queryKey: ['guides'] });
+      });
+      setShowAddGuide(false);
+      setGuideAction(null);
+      setNewGuideName('');
+      setGuideActionError('');
+      showToast('가이드 목록이 저장되었습니다.');
+    },
+    onError: (error) => {
+      const message = String(error?.message || '');
+      setGuideActionError(
+        /manage_company_guide|delete_local_guide/.test(message) && /schema cache|could not find/i.test(message)
+          ? '가이드 관리 DB 업데이트가 아직 적용되지 않았습니다. 관리자 로그인 문제는 아닙니다.'
+          : message === 'GUIDE_NAME_EXISTS' ? '같은 이름의 회사 가이드가 이미 있습니다.'
+            : message === 'GUIDE_HAS_UNSETTLED_BALANCE' ? '미정산금이 있어 삭제할 수 없습니다. 먼저 정산해 주세요.'
+              : message === 'OFFLINE' ? '온라인 연결 후 다시 시도해 주세요.'
+                : message === 'ADMIN_AUTH_REQUIRED' ? '관리자 인증을 다시 확인해 주세요.'
+                  : '가이드 저장에 실패했습니다. 서버 연결 상태를 확인해 주세요.'
+      );
+    },
+  });
 
   // Unsettled sale groups for selected guide
   const { data: unsettledGroups, isLoading: isLoadingSales } = useQuery({
@@ -328,9 +378,13 @@ export default function GuidesPage() {
   }, [guideStats]);
 
   const filteredGuides = useMemo(() => {
-    if (typeFilter === 'all') return visibleGuides;
-    return visibleGuides.filter((g) => g.guide_type === typeFilter);
-  }, [visibleGuides, typeFilter]);
+    return visibleGuides.filter((g) =>
+      (statusFilter === 'active' ? g.is_active : !g.is_active)
+      && (statusFilter !== 'inactive' || g.guide_type === 'regular')
+      && (typeFilter === 'all' || g.guide_type === typeFilter)
+    );
+  }, [visibleGuides, typeFilter, statusFilter]);
+  const unsettledTotal = visibleGuides.reduce((sum, guide) => sum + (Number(guide.balance) || 0), 0);
 
   const guideTotals = useMemo(() => {
     const totals = {};
@@ -349,7 +403,7 @@ export default function GuidesPage() {
 
   const monthlyGuideRankings = useMemo(() => {
     const totals = new Map();
-    const guideIds = new Set(visibleGuides.map((guide) => String(guide.guide_id)));
+    const guideIds = new Set(visibleGuides.filter((guide) => guide.is_active).map((guide) => String(guide.guide_id)));
     guideSales.forEach((sale) => {
       if (!sale.guide_id || !guideIds.has(String(sale.guide_id)) || !sale.sold_at || sale.refunded_at || sale.free_gift) return;
       const month = String(sale.sold_at).slice(0, 7);
@@ -395,14 +449,19 @@ export default function GuidesPage() {
     return <div className="p-8">Loading guides...</div>;
   }
 
+  if (isGuideError) return <div className="p-8">가이드 목록을 불러오지 못했습니다. 새로고침해 주세요.</div>;
+
   return (
     <div className="p-4 max-w-5xl mx-auto space-y-6">
-      <div className="flex items-center justify-between" style={{ marginBottom: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
         <h1 className="text-2xl font-bold text-gray-900">Guide Management</h1>
+        <span style={{ color: 'var(--gold-soft)', fontSize: 15, fontWeight: 700 }}>
+          미정산금 합계 {unsettledTotal.toLocaleString('en-US')}
+        </span>
       </div>
 
       {/* Type Filter Tabs */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 2 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', whiteSpace: 'nowrap', marginBottom: 2 }}>
         {[
           { key: 'all', label: 'All' },
           { key: 'regular', label: 'Guide' },
@@ -429,6 +488,22 @@ export default function GuidesPage() {
             {tab.label}
           </button>
         ))}
+        <span aria-hidden="true" style={{ width: 1, height: 18, background: 'var(--border-soft)', flex: '0 0 auto' }} />
+        {[['active', '활성'], ['inactive', '비활성']].map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={statusFilter === key}
+            onClick={() => setStatusFilter(key)}
+            style={{ padding: '6px 16px', borderRadius: 999, flex: '0 0 auto', fontSize: 13, fontWeight: statusFilter === key ? 700 : 500,
+              cursor: 'pointer', border: statusFilter === key ? '1px solid rgba(212,175,55,0.6)' : '1px solid var(--border-soft)',
+              background: statusFilter === key ? 'rgba(212,175,55,0.14)' : 'transparent',
+              color: statusFilter === key ? 'var(--gold-soft)' : 'var(--text-main)' }}>
+            {label}
+          </button>
+        ))}
+        <button type="button" onClick={() => { setGuideActionError(''); setShowAddGuide(true); }}
+          style={{ marginLeft: 'auto', padding: '6px 16px', borderRadius: 999, flex: '0 0 auto', fontSize: 13, fontWeight: 700,
+            cursor: 'pointer', border: '1px solid rgba(212,175,55,0.6)', background: 'rgba(212,175,55,0.14)', color: 'var(--gold-soft)' }}>
+          + 회사 가이드 추가
+        </button>
       </div>
 
       {/* Guide Table */}
@@ -444,7 +519,7 @@ export default function GuidesPage() {
           ]}
           rows={filteredGuides.map((g) => {
             const balance = Number(g.balance || 0);
-            const disabled = balance <= 0;
+            const disabled = balance <= 0 || !g.is_active;
 
             return {
               id: g.guide_id,
@@ -454,6 +529,7 @@ export default function GuidesPage() {
               settledTotal: isLoadingAllSettlements ? '...' : (guideTotals[g.guide_id]?.settled || 0).toLocaleString('en-US'),
               unsettledTotal: balance.toLocaleString('en-US'),
               action: (
+                <div style={{ display: 'flex', gap: 6, justifyContent: 'center', whiteSpace: 'nowrap' }}>
                 <button
                   type="button"
                   disabled={disabled}
@@ -472,6 +548,25 @@ export default function GuidesPage() {
                 >
                   정산하기
                 </button>
+                {['regular', 'local'].includes(g.guide_type) && (
+                  <>
+                    {g.guide_type === 'regular' && (
+                    <button type="button" disabled={isSavingGuide} onClick={() => { setGuideActionError(''); setGuideAction({ guide: g, action: g.is_active ? 'deactivate' : 'restore' }); }}
+                      style={{ padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                        border: '1px solid var(--border-soft)', background: 'transparent', color: 'var(--text-main)' }}>
+                      {g.is_active ? '비활성화' : '복구'}
+                    </button>
+                    )}
+                    <button type="button" disabled={isSavingGuide || balance > 0} title={balance > 0 ? '미정산금을 먼저 정산해 주세요.' : undefined}
+                      onClick={() => { setGuideActionError(''); setGuideAction({ guide: g, action: g.guide_type === 'local' ? 'deleteLocal' : 'delete' }); }}
+                      style={{ padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: balance > 0 ? 'not-allowed' : 'pointer',
+                        border: '1px solid rgba(239,68,68,0.4)', background: 'transparent', color: balance > 0 ? 'var(--text-muted)' : '#fca5a5',
+                        opacity: balance > 0 ? 0.5 : 1 }}>
+                      삭제
+                    </button>
+                  </>
+                )}
+                </div>
               ),
             };
           })}
@@ -858,6 +953,42 @@ export default function GuidesPage() {
           </div>
         </Modal>
       )}
+      <Modal open={showAddGuide} title="회사 가이드 추가" onClose={() => { if (!isSavingGuide) setShowAddGuide(false); }}
+        footer={null}>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const name = newGuideName.trim().replace(/\s+/g, ' ');
+          if (name.length < 2 || name.length > 80 || isSavingGuide) {
+            setGuideActionError('이름은 2~80자로 입력해 주세요.');
+            return;
+          }
+          setGuideActionError('');
+          saveGuide({ action: 'create', name });
+        }} style={{ padding: 20, display: 'grid', gap: 12 }}>
+          <Input label="가이드 이름" value={newGuideName} maxLength={80}
+            onChange={(event) => setNewGuideName(event.target.value)} autoComplete="off" />
+          {guideActionError && <div role="alert" style={{ color: '#fca5a5' }}>{guideActionError}</div>}
+          <button type="submit" disabled={isSavingGuide}
+            style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(212,175,55,0.6)',
+              background: 'rgba(212,175,55,0.14)', color: 'var(--gold-soft)', fontWeight: 700 }}>추가</button>
+        </form>
+      </Modal>
+
+      <Modal open={!!guideAction} title="회사 가이드 관리"
+        onClose={() => { if (!isSavingGuide) setGuideAction(null); }} footer={null}>
+        <div style={{ padding: 20, display: 'grid', gap: 12 }}>
+          <p>{guideAction?.guide.name} — {guideAction?.action === 'restore' ? '복구' : ['delete', 'deleteLocal'].includes(guideAction?.action) ? '삭제' : '비활성화'}하시겠습니까?</p>
+          {['delete', 'deleteLocal'].includes(guideAction?.action) && <p>삭제 후 목록에서 숨겨집니다. 기존 판매·정산 기록은 유지됩니다.</p>}
+          {guideActionError && <div role="alert" style={{ color: '#fca5a5' }}>{guideActionError}</div>}
+          <button type="button" disabled={isSavingGuide} onClick={() => {
+            if (!guideAction || isSavingGuide) return;
+            setGuideActionError('');
+            saveGuide({ action: guideAction.action, guideId: guideAction.guide.guide_id });
+          }} style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(212,175,55,0.6)',
+            background: 'rgba(212,175,55,0.14)', color: 'var(--gold-soft)', fontWeight: 700 }}>
+            {isSavingGuide ? '저장 중...' : '확인'}</button>
+        </div>
+      </Modal>
     </div>
   );
 }

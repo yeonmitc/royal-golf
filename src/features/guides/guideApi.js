@@ -45,11 +45,24 @@ export async function getGuides({ refresh = false } = {}) {
  * Balance = unsettled commission from sale_groups (not ledger)
  */
 export async function getGuideStats() {
-  const guides = await sbSelect('guides', {
-    select: 'id, name, is_active, guide_type, normalized_name, commission_enabled, fixed_commission_rate, employee_id',
-    filters: [{ column: 'is_active', op: 'eq', value: true }],
-    order: { column: 'name', ascending: true },
-  });
+  const columns = 'id, name, is_active, guide_type, normalized_name, commission_enabled, fixed_commission_rate, employee_id';
+  let guides;
+  try {
+    guides = await sbSelect('guides', {
+      select: `${columns}, deleted_at`,
+      filters: [{ column: 'deleted_at', op: 'is', value: 'null' }],
+      order: { column: 'name', ascending: true },
+    });
+  } catch (error) {
+    // Keep the existing guide list usable until the management migration is applied.
+    if (!/deleted_at/i.test(String(error?.message)) ||
+        !/does not exist|could not find|schema cache/i.test(String(error?.message))) throw error;
+    guides = await sbSelect('guides', {
+      select: columns,
+      filters: [{ column: 'is_active', op: 'eq', value: true }],
+      order: { column: 'name', ascending: true },
+    });
+  }
 
   // 가이드별 미정산 커미션 합계 (RPC)
   const balances = await sbRpc('get_guide_unsettled_balances');
@@ -68,6 +81,24 @@ export async function getGuideStats() {
     employee_id: g.employee_id,
     balance: balanceMap[g.id] || 0,
   }));
+}
+
+/** Company guide changes are checked against the admin password in the database. */
+export async function manageCompanyGuide({ action, guideId, name, password }) {
+  if (!['create', 'deactivate', 'restore', 'delete'].includes(action) || !password) {
+    throw new Error('INVALID_GUIDE_ACTION');
+  }
+  return sbRpc('manage_company_guide', {
+    p_action: action,
+    p_password: password,
+    p_guide_id: guideId ?? null,
+    p_name: name ?? null,
+  });
+}
+
+export async function deleteLocalGuide({ guideId, password }) {
+  if (!guideId || !password) throw new Error('INVALID_GUIDE_ACTION');
+  return sbRpc('delete_local_guide', { p_guide_id: guideId, p_password: password });
 }
 
 /**

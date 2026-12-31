@@ -103,6 +103,13 @@ recalc_one_sale_group
 
 ## 4. 가이드 설정
 
+### 회사 가이드 관리
+
+Guides 화면에서 회사 가이드(`guide_type='regular'`)를 추가, 비활성화, 복구, 삭제할 수 있다. 비활성화는 `is_active=false`로 Sell 선택 목록에서 제외하며, 비활성 목록에서 복구할 수 있다. 삭제는 `deleted_at`을 기록하고 `is_active=false`로 처리한다. 판매·정산 이력과 가이드 행은 보존하며 삭제된 가이드는 관리 목록에서도 숨긴다. 관리 변경은 `manage_company_guide` RPC가 기존 관리자 로그인 비밀번호를 서버에서 검증한 뒤 수행한다. 별도 `shop_rate_admin_secret` 행은 필요하지 않다.
+
+로컬 가이드는 관리 목록에서 삭제할 수 있다. `delete_local_guide` RPC가 미정산금이 없는지 확인한 뒤 `is_active=false`, `deleted_at=now()`로 기록한다. 로컬 가이드의 기존 판매·정산 기록은 보존한다.
+
+
 `guides` 테이블에 다음 열을 추가한다.
 
 ```sql
